@@ -55,12 +55,17 @@ async function runQuery(opPath, variables, account, apiKey) {
 
 // Key test: accountSnapshot with no account ID returns the account the key belongs to.
 async function testKey(account, apiKey, parentId) {
-  const r = await gql(endpointFor(account), apiKey, 'query ctfcKeyTest { accountSnapshot { id } }', {}, 'ctfcKeyTest');
-  if (!r.ok) return { ok: false, ms: r.ms, message: (r.errors || []).map(e => e.message).join('; ') || 'Request failed' };
+  // Cato needs the account ID: without it the API answers "permission denied" (Code106) even for a good key.
+  const r = await gql(endpointFor(account), apiKey, 'query ctfcKeyTest($accountID: ID) { accountSnapshot(accountID: $accountID) { id } }', { accountID: String(account.id) }, 'ctfcKeyTest');
   const got = r.data && r.data.accountSnapshot && String(r.data.accountSnapshot.id);
-  if (got === String(account.id)) return { ok: true, ms: r.ms, message: `Connected in ${r.ms} ms. The API says this key belongs to account ${got}, which matches.` };
-  if (parentId && got === String(parentId)) return { ok: true, ms: r.ms, message: `Connected in ${r.ms} ms. This is a key for the parent account ${got}, which can manage ${account.id}.` };
-  return { ok: false, ms: r.ms, message: `This key belongs to account ${got || 'unknown'}, not ${account.id}. Check the account ID or the key.` };
+  if (r.ok && got === String(account.id)) {
+    return { ok: true, ms: r.ms, message: parentId
+      ? `Connected in ${r.ms} ms. Cato confirmed this key can read account ${got} (directly or through its reseller).`
+      : `Connected in ${r.ms} ms. Cato confirmed this key can read account ${got}, which matches.` };
+  }
+  if (r.status === 0) return { ok: false, ms: r.ms, message: (r.errors || []).map(e => e.message).join('; ') };
+  const cato = (r.errors || []).map(e => e.message).join('; ') || (got ? `It answered for account ${got} instead.` : 'No details were returned.');
+  return { ok: false, ms: r.ms, message: `Cato refused this key for account ${account.id}: ${cato} Check three things: the account ID is right, the key was made in this account${parentId ? ' or its reseller' : ''}, and your public IP is on the key's allowlist.` };
 }
 
 module.exports = { REGIONS, CATALOG, endpointFor, runQuery, testKey, prepare };

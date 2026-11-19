@@ -45,10 +45,10 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
     const disk = fs.readFileSync(path.join(DATA, 'keys.json'), 'utf8'); assert.ok(!disk.includes('LABREADKEY') && !disk.includes('LABWRITEKEY'), 'plain key found on disk');
     assert.strictEqual((await api('POST', '/api/keys', { acct: '12345', label: 'short', secret: 'abc' })).status, 400);
   });
-  await t('key test confirms the key belongs to the account', async () => { const r = await api('POST', `/api/keys/${readKey.id}/test`, {}); assert.ok(r.j.ok, r.j.message); assert.match(r.j.message, /matches/); });
+  await t('key test confirms the key belongs to the account', async () => { const r = await api('POST', `/api/keys/${readKey.id}/test`, {}); assert.ok(r.j.ok, r.j.message); assert.match(r.j.message, /Cato confirmed this key can read account 12345/); });
   await t('key test catches a key from another account', async () => {
     const k = (await api('POST', '/api/keys', { acct: '12345', label: 'wrong', secret: 'OTHERACCOUNTKEY-000000-zzzz', perm: 'View' })).j;
-    const r = await api('POST', `/api/keys/${k.id}/test`, {}); assert.strictEqual(r.j.ok, false); assert.match(r.j.message, /belongs to account 99999/);
+    const r = await api('POST', `/api/keys/${k.id}/test`, {}); assert.strictEqual(r.j.ok, false); assert.match(r.j.message, /refused this key for account/); assert.match(r.j.message, /Access denied/);
     await api('DELETE', '/api/keys/' + k.id);
   });
   await t('runs a read query and forces the selected account ID', async () => {

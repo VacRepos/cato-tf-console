@@ -10,7 +10,13 @@ function start(port) {
       const send = (code, j) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j)); };
       if (!key) return send(401, { errors: [{ message: 'Unauthorized: invalid API key' }] });
       if (/^\s*mutation/.test(body.query || '')) return send(400, { errors: [{ message: 'mutation not allowed in test' }] });
-      if (body.operationName === 'ctfcKeyTest') return send(200, { data: { accountSnapshot: { id: key.acct } } });
+      if (body.operationName === 'ctfcKeyTest') {
+        // Mirrors the real API: no account ID -> Code106, another account -> Code116.
+        const id = (body.variables || {}).accountID;
+        if (!id) return send(200, { errors: [{ message: 'permission denied', extensions: { code: 'Code106' } }], data: { accountSnapshot: null } });
+        if (String(id) !== key.acct) return send(200, { errors: [{ message: 'Access denied: The API key does not have sufficient permissions for this operation.', extensions: { code: 'Code116' } }], data: { accountSnapshot: null } });
+        return send(200, { data: { accountSnapshot: { id: key.acct } } });
+      }
       if (body.operationName === 'entityLookup') {
         if ((body.variables || {}).accountID !== key.acct) return send(200, { errors: [{ message: 'permission denied for account ' + body.variables.accountID }], data: null });
         const items = ['LAB-Core', 'LAB-Edge-01', 'LAB-Edge-02'].filter(n => !body.variables.search || n.includes(body.variables.search)).map((n, i) => ({ entity: { id: String(1000 + i), name: n, type: body.variables.type }, description: 'Lab site ' + i }));

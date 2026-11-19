@@ -95,7 +95,7 @@ function contextBarHTML() {
   return `<div class="ctxbar ${w ? 'is-write' : 'is-read'}" role="region" aria-label="Current account and mode"><div class="cb-in">
     <div class="cb-mode">${MODE_ICON[S.mode]}<div><b>${w ? 'WRITE' : 'READ'}</b><span>${w ? 'Changes go live' : 'Nothing changes'}</span></div></div>
     <div class="cb-acct"><div class="cb-name" title="${esc(a.name)}">${esc(a.name)}</div><div class="cb-line"><span class="cb-env env-${a.env}">${ENV_LABEL[a.env]}</span><span class="mono">Account ${esc(a.id)}</span><span class="mono">${esc(a.region)}</span>${k ? keyChip(k) : '<span class="mono">No key for this account</span>'}</div></div>
-    <button class="cb-btn" data-act="ctx">Change account</button>
+    <button class="cb-btn" data-act="ctx">Change account / key</button>
     <div class="cb-segwrap"><div class="cb-seg" role="group" aria-label="Mode"><button data-act="mode" data-v="read" aria-pressed="${!w}">${MODE_ICON.read}Read</button><button data-act="mode" data-v="write" aria-pressed="${w}" class="${cw ? '' : 'lk'}" title="${cw ? 'Plan and apply with Terraform' : 'Needs a write key'}">${MODE_ICON.write}Write${cw ? '' : ' <small>locked</small>'}</button></div>${S.lockPop ? lockPopHTML() : ''}</div>
   </div></div>`;
 }
