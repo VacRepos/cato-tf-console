@@ -9,6 +9,8 @@ const MODE_ICON = {
 const ICON = {
   run: '<svg viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></svg>',
   accounts: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>',
+  templates: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7M17.5 14v7"/></svg>',
+  states: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
   history: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 3"/></svg>',
   setup: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
 };
@@ -22,7 +24,7 @@ const S = {
   acct: saved.acct || null, key: saved.key || null, mode: 'read', view: 'run', selAcct: null,
   readOp: 'query.entityLookup', values: {}, input: 'manual', csvText: '', csvName: '', search: '', openCats: { Common: true },
   out: null, outTab: 'table', busy: null,
-  wType: null, wLabel: '', wvalues: {}, wsearch: '', plan: null, applied: null, wbusy: null, wErr: null, resources: null, ackUnexpected: false,
+  wType: null, wLabel: '', wvalues: {}, wother: {}, enums: null, geo: null, lookups: {}, picker: null, pickerQ: '', wsearch: '', plan: null, applied: null, wbusy: null, wErr: null, resources: null, ackUnexpected: false,
   lockPop: false, keyTests: {}, history: null, setupLog: null, publicIp: null
 };
 function persist() { try { localStorage.setItem('ctfc.ui', JSON.stringify({ acct: S.acct, key: S.key })); } catch (e) { } }
@@ -110,7 +112,7 @@ function lockPopHTML() {
     <div class="lp-f"><button class="btn ghost sm" data-act="lp-close">Stay in Read</button></div></div>`;
 }
 function railHTML() {
-  const nav = [['run', 'Run'], ['accounts', 'Accounts & keys'], ['history', 'History'], ['setup', 'Setup']];
+  const nav = [['run', 'Run'], ['templates', 'Templates'], ['states', 'States'], ['accounts', 'Accounts & keys'], ['history', 'History'], ['setup', 'Setup']];
   const t = S.st && S.st.terraform, sch = S.st && S.st.schema;
   const setupWarn = !(t && t.found) || !sch;
   return `<div class="brand"><span class="logo">TF</span><div><b>Cato TF Console</b><small>v${S.st ? S.st.version : ''} · local</small></div></div>` +
@@ -241,18 +243,95 @@ function readFields(o) {
     return { k: a.n, label: label + (a.l ? ' (list)' : ''), type: 'json', req: a.r, ph: shape, help: (help ? help + ' ' : '') + `Type ${a.l ? '[' + a.t + ']' : a.t}. ${a.r ? 'Required.' : 'Optional, leave empty to skip.'}` };
   });
 }
-function fieldControl(f, v, scope) {
-  const id = `f_${scope}_${f.k}`, base = `data-field="${esc(f.k)}" data-scope="${scope}"`;
+// Searchable pickers for country, state and time zone. Countries can be starred; starred ones
+// stay at the top. The United States starts starred and can be unstarred like any other.
+const DEFAULT_FAVS = ['US'];
+const PICKER_SRC = new Set(['country', 'state', 'timezone']);
+function favCountries() { const s = S.st && S.st.settings; return s && Array.isArray(s.favCountries) ? s.favCountries : DEFAULT_FAVS; }
+function pickerListHTML(f, q, form) {
+  form = form || formOf('single');
+  const val = form.values[f.k] || '', ql = (q || '').trim().toLowerCase(), star = f.src === 'country', favs = star ? favCountries() : [];
+  const match = o => !ql || o.l.toLowerCase().includes(ql) || o.v.toLowerCase().includes(ql);
+  const row = o => `<div class="pk-row${o.v === val ? ' on' : ''}" role="option" aria-selected="${o.v === val}">${star ? `
+      <button type="button" class="pk-star${favs.includes(o.v) ? ' on' : ''}" data-act="pick-fav" data-v="${esc(o.v)}" title="${favs.includes(o.v) ? 'Remove from favourites' : 'Add to favourites'}" aria-label="${favs.includes(o.v) ? 'Remove' : 'Add'} ${esc(o.l)} ${favs.includes(o.v) ? 'from' : 'to'} favourites">${favs.includes(o.v) ? '★' : '☆'}</button>` : ''}
+      <button type="button" class="pk-name" data-act="pick-set" data-form="${esc(form.id)}" data-k="${esc(f.k)}" data-v="${esc(o.v)}">${esc(o.l)}</button></div>`;
+  const hits = f.opts.filter(match);
+  if (!hits.length) return `<div class="pk-empty">Nothing matches “${esc(q)}”.</div>`;
+  if (!star) return hits.map(row).join('');
+  const fav = hits.filter(o => favs.includes(o.v)).sort((a, b) => a.l.localeCompare(b.l)), rest = hits.filter(o => !favs.includes(o.v));
+  return (fav.length ? `<div class="pk-h">Favourites</div>${fav.map(row).join('')}` : '') + (rest.length ? `<div class="pk-h">${fav.length ? 'All countries' : 'Countries'}</div>${rest.map(row).join('')}` : '');
+}
+function pickerHTML(f, id, form) {
+  form = form || formOf('single');
+  const what = { country: 'a country', state: 'a state', timezone: 'a time zone' }[f.src];
+  if (f.needCountry) return `<button type="button" id="${id}" class="pk-btn empty" disabled>Pick the country first</button>`;
+  if (f.loading) return `<button type="button" id="${id}" class="pk-btn empty" disabled>Loading from Cato…</button>`;
+  const val = form.values[f.k] || '', cur = f.opts.find(o => o.v === val), pk = form.id + '|' + f.k, open = S.picker === pk;
+  const label = cur ? cur.l : val ? `${val} (not in the list)` : f.req || f.reqInGroup ? `Choose ${what}…` : '(not set)';
+  return `<div class="picker${open ? ' open' : ''}">
+    <button type="button" id="${id}" class="pk-btn${cur || val ? '' : ' empty'}" data-act="pick-open" data-k="${esc(pk)}" aria-haspopup="listbox" aria-expanded="${open}">${esc(label)}</button>
+    ${open ? `<div class="pk-pop"><input type="text" class="pk-q" data-pickq="${esc(pk)}" placeholder="Search ${f.opts.length} ${f.src === 'timezone' ? 'time zones' : f.src === 'state' ? 'states' : 'countries'}" value="${esc(S.pickerQ || '')}" autocomplete="off" spellcheck="false">
+      <div class="pk-list" id="pk-list" role="listbox">${pickerListHTML(f, S.pickerQ, form)}</div>
+      ${f.src === 'country' ? '<div class="pk-foot">Click ☆ to keep a country at the top. Click ★ again to remove it.</div>' : val && !f.req && !f.reqInGroup ? `<div class="pk-foot"><button type="button" class="linkbtn" data-act="pick-set" data-form="${esc(form.id)}" data-k="${esc(f.k)}" data-v="">Clear</button></div>` : ''}</div>` : ''}
+  </div>`;
+}
+function setChoice(form, k, v) {
+  const V = form.values;
+  form.other[k] = false; V[k] = v;
+  if (form.errs) delete form.errs[k];
+  if (form.onChange) form.onChange(k);
+  if (k === 'connection_type') {
+    // Ports differ per model: keep the port only if the new model has it, else use its default.
+    const p = CTFC_FIELDS.portsFor(v), cur = V['native_range.interface_index'];
+    if (p && (!cur || !p.ports.includes(cur))) V['native_range.interface_index'] = p.def;
+    return true;
+  }
+  if (/(^|\.)country_code$/.test(k) && S.geo) {
+    const tz = k.replace(/country_code$/, 'timezone'), zs = S.geo.zones[v] || [];
+    if (zs.length === 1) V[tz] = zs[0]; else if (V[tz] && !zs.includes(V[tz])) V[tz] = '';
+    V[k.replace(/country_code$/, 'state_code')] = '';
+    if (v) ensureLookup('countryState', 'country', v);
+    return true;
+  }
+  return false;
+}
+function pickerField(pk) { const i = pk.indexOf('|'), form = formOf(pk.slice(0, i)), k = pk.slice(i + 1); return form ? { form, f: formFields(form).find(f => f.k === k) } : {}; }
+
+function fieldId(f, scope, form) { return scope === 'write' && form && form.id !== 'single' ? `f_${form.id}_${f.k}` : `f_${scope}_${f.k}`; }
+function fieldControl(f, v, scope, form) {
+  const id = fieldId(f, scope, form), base = `data-field="${esc(f.k)}" data-scope="${scope}"${scope === 'write' && form ? ` data-form="${esc(form.id)}"` : ''}`;
+  if (scope === 'write' && f.links && f.links.length) {
+    const isLink = typeof v === 'string' && v.startsWith('@link:');
+    return `<select id="${id}_link" ${base} data-linksel><option value=""${isLink ? '' : ' selected'}>Enter a value</option>${f.links.map(l => `<option value="${esc(l.v)}"${l.v === v ? ' selected' : ''}>${esc(l.l)}</option>`).join('')}</select>` + (isLink ? '' : `<div class="linkval">${fieldControl({ ...f, links: null }, v, scope, form)}</div>`);
+  }
+  if (f.type === 'choice' && PICKER_SRC.has(f.src) && scope === 'write') return pickerHTML(f, id, form);
+  if (f.type === 'choice') {
+    const other0 = scope === 'write' ? (form || formOf('single')).other[f.k] : false;
+    const val = v ?? '', known = f.opts.some(o => o.v === val), other = !f.strict && (other0 || (val !== '' && !known));
+    const portDef = f.src === 'port' ? f.opts.find(o => /default/.test(o.l)) : null;
+    const first = portDef && !f.req ? `Not set (Cato uses ${portDef.v})` : f.src === 'timezone' && !f.country ? 'Choose… (pick the country first to shorten this list)' : f.req || f.reqInGroup ? 'Choose…' : '(not set)';
+    if (f.loading) return `<select id="${id}" disabled><option>Loading from Cato…</option></select>`;
+    if (f.needFirst) return `<select id="${id}" disabled><option>Pick ${esc(f.needFirst)} first</option></select>`;
+    let h = `<select id="${id}" ${base} data-choice><option value=""${val === '' && !other ? ' selected' : ''}>${esc(first)}</option>`;
+    if (f.strict && val && !known) h += `<option value="${esc(val)}" selected>${esc(val)} (not in the list)</option>`;
+    h += f.opts.map(o => `<option value="${esc(o.v)}"${o.v === val && !other ? ' selected' : ''}>${esc(o.l)}</option>`).join('');
+    if (!f.strict) h += `<option value="__other__"${other ? ' selected' : ''}>Other (type a value)</option>`;
+    h += '</select>';
+    if (other) h += `<input id="${id}_other" ${base} type="text" class="mono" value="${esc(val)}" placeholder="Type the exact value" autocomplete="off" spellcheck="false">`;
+    return h;
+  }
   if (f.type === 'select') return `<select id="${id}" ${base}>${f.opts.map(x => `<option value="${esc(x)}"${x === (v ?? f.opts[0]) ? ' selected' : ''}>${x === '' ? '(not set)' : esc(x)}</option>`).join('')}</select>`;
   if (f.type === 'bool') return `<select id="${id}" ${base}><option value=""${v === '' || v == null ? ' selected' : ''}>(not set)</option><option value="true"${v === 'true' ? ' selected' : ''}>true</option><option value="false"${v === 'false' ? ' selected' : ''}>false</option></select>`;
   if (f.type === 'json') return `<textarea id="${id}" ${base} class="json" rows="${v ? Math.min(14, String(v).split('\n').length + 1) : 4}" spellcheck="false" placeholder="${esc(f.ph || '')}">${esc(v ?? '')}</textarea>`;
   if (f.type === 'lines') return `<textarea id="${id}" ${base} rows="3" spellcheck="false" placeholder="One value per line">${esc(v ?? '')}</textarea>`;
   return `<input id="${id}" ${base} type="${f.type === 'number' ? 'number' : 'text'}" value="${esc(v ?? '')}" placeholder="${esc(f.ph || '')}" autocomplete="off" spellcheck="false"${f.list ? ` list="${f.list}"` : ''}${f.mono ? ' class="mono"' : ''}>`;
 }
-function fieldHTML(f, v, scope, err) {
+function fieldHTML(f, v, scope, err, form) {
   const wide = f.type === 'json' || f.type === 'lines' || f.wide ? ' wide' : '';
-  const help = f.help ? String(f.help).replace(/\s+/g, ' ').slice(0, 260) : '';
-  return `<div class="field${wide}${err ? ' has-err' : ''}"><label for="f_${scope}_${esc(f.k)}">${esc(f.label)}${f.req ? '<span class="req">Required</span>' : ''}</label>${fieldControl(f, v, scope)}${err ? `<div class="err">${esc(err)}</div>` : help ? `<div class="hint">${esc(help)}</div>` : ''}</div>`;
+  const desc = f.help ? String(f.help).replace(/\s+/g, ' ').slice(0, 260) : '';
+  const help = f.entry ? f.entry + (desc && !/^(site |network range |)?(name|description|id)$/i.test(desc) ? ' ' + desc : '') : desc;
+  const reqTag = (f.pre ? '<span class="pre-tag" title="Prefilled by the template. You can still change it.">Prefilled</span>' : '') + (f.req ? '<span class="req">Required</span>' : f.reqInGroup && f.group ? '<span class="req soft">Required with this group</span>' : '');
+  return `<div class="field${wide}${err ? ' has-err' : ''}${f.pre ? ' is-pre' : ''}"><label for="${esc(fieldId(f, scope, form))}${f.links && f.links.length ? '_link' : ''}">${esc(f.label)}${f.unit ? ` <span class="unit">(${esc(f.unit)})</span>` : ''}${reqTag}</label>${fieldControl(f, v, scope, form)}${err ? `<div class="err">${esc(err)}</div>` : help ? `<div class="hint">${esc(help)}</div>` : ''}</div>`;
 }
 function readVars(o, get) {
   const out = {}, errs = {};
@@ -429,53 +508,75 @@ async function refreshKeysQuiet() { try { const st = await api('GET', '/api/stat
 /* ---------- write: provider-schema driven ---------- */
 const WGROUP = { if: 'Internet firewall', wf: 'WAN firewall', wnw: 'WAN network', tls: 'TLS inspection', socket: 'Sites', ipsec: 'Sites', network: 'Sites', lan: 'Sites', wan: 'Sites', static: 'Sites', site: 'Sites', wifi: 'Sites', bgp: 'Routing', license: 'Account', admin: 'Account', bulk: 'Bulk moves', group: 'Objects', application: 'App control', private: 'Private access', split: 'Client', always: 'Client', client: 'Client', dhcp: 'Network', dynamic: 'Network', sdp: 'Network', remote: 'Network', terminal: 'Network', anti: 'Threat prevention', app: 'App control' };
 const wInfo = t => { const parts = t.replace(/^cato_/, '').split('_'); return { name: humanize(parts.join(' ')), group: WGROUP[parts[0]] || humanize(parts[0]) }; };
-function placeholderFor(t) {
-  if (t === 'string') return ''; if (t === 'number') return 0; if (t === 'bool') return false;
-  if (Array.isArray(t)) { if (t[0] === 'list' || t[0] === 'set') return [placeholderFor(t[1])].filter(x => x !== '' && x !== 0 && x !== false); if (t[0] === 'map') return {}; if (t[0] === 'object') { const o = {}; for (const [k, v] of Object.entries(t[1])) o[k] = placeholderFor(v); return o; } }
+function writeFields(type, values) {
+  const r = S.schema && S.schema.resources[type]; if (!r) return [];
+  return CTFC_FIELDS.buildFields({ E: S.enums, G: S.geo, lookup: lookupFor }, type, r.block, values || S.wvalues);
+}
+// A form is one resource's values being edited: the single write form, a template item
+// (prefill), or a template item in a run. Templates add forms through EXTRA_FORMS.
+const EXTRA_FORMS = [];
+function formOf(id) {
+  if (!id || id === 'single') return { id: 'single', type: S.wType, values: S.wvalues, other: S.wother, errs: S.wErrs || {} };
+  for (const fn of EXTRA_FORMS) { const f = fn(id); if (f) return f; }
   return null;
 }
-function nestedSkeleton(nt, requiredOnly) {
-  const obj = {};
-  for (const [k, a] of Object.entries(nt.attributes || {})) { if (a.computed && !a.optional && !a.required) continue; if (requiredOnly && !a.required) continue; obj[k] = a.nested_type ? nestedSkeleton(a.nested_type, requiredOnly) : placeholderFor(a.type); }
-  return nt.nesting_mode === 'list' || nt.nesting_mode === 'set' ? [obj] : nt.nesting_mode === 'map' ? { key: obj } : obj;
-}
-function blockSkeleton(bt, requiredOnly) {
-  const obj = {};
-  for (const [k, a] of Object.entries(bt.block.attributes || {})) { if (a.computed && !a.optional && !a.required) continue; if (requiredOnly && !a.required) continue; obj[k] = a.nested_type ? nestedSkeleton(a.nested_type, requiredOnly) : placeholderFor(a.type); }
-  for (const [k, b] of Object.entries(bt.block.block_types || {})) { if (requiredOnly && !(b.min_items > 0)) continue; obj[k] = blockSkeleton(b, requiredOnly); }
-  return bt.nesting_mode === 'list' || bt.nesting_mode === 'set' ? [obj] : obj;
-}
-function writeFields(type) {
-  const r = S.schema && S.schema.resources[type]; if (!r) return [];
-  const out = [];
-  for (const [k, a] of Object.entries(r.block.attributes || {})) {
-    if (k === 'id' || (a.computed && !a.optional && !a.required) || a.deprecated && !a.required) continue;
-    const base = { k, label: humanize(k), req: !!a.required, help: a.description || '', kind: 'attr' };
-    if (a.nested_type) { out.push({ ...base, type: 'json', ph: JSON.stringify(nestedSkeleton(a.nested_type, false), null, 2), def: a.required ? JSON.stringify(nestedSkeleton(a.nested_type, true), null, 2) : '' }); continue; }
-    const t = a.type;
-    if (t === 'string') out.push({ ...base, type: 'text', mono: /ip|cidr|subnet|range|mac/i.test(k) });
-    else if (t === 'number') out.push({ ...base, type: 'number' });
-    else if (t === 'bool') out.push({ ...base, type: 'bool' });
-    else if (Array.isArray(t) && (t[0] === 'list' || t[0] === 'set') && (t[1] === 'string' || t[1] === 'number')) out.push({ ...base, type: 'lines', elem: t[1] });
-    else out.push({ ...base, type: 'json', ph: JSON.stringify(placeholderFor(t), null, 2) });
+// Fields of a form, plus "use the resource from this template" choices for *_id fields.
+function formFields(form) {
+  const fl = writeFields(form.type, form.values);
+  if (form.linkItems) for (const f of fl) {
+    const m = /^(.*)_id$/.exec(f.path[f.path.length - 1]);
+    if (!m || f.type === 'json' || f.type === 'lines') continue;
+    const re = new RegExp(`^cato_(?:[a-z0-9]+_)*${m[1]}$`);
+    const c = form.linkItems.filter(i => i.label !== form.self && re.test(i.type));
+    if (c.length) f.links = c.map(i => ({ v: '@link:' + i.label, l: `Use “${i.label}” (${wInfo(i.type).name}) from this template` }));
   }
-  for (const [k, b] of Object.entries(r.block.block_types || {})) out.push({ k, label: humanize(k) + ' (block)', type: 'json', req: b.min_items > 0, kind: 'block', ph: JSON.stringify(blockSkeleton(b, false), null, 2), def: b.min_items > 0 ? JSON.stringify(blockSkeleton(b, true), null, 2) : '', help: (b.block.description || '') + ` ${b.nesting_mode === 'single' ? 'One block.' : 'List of blocks.'}` });
-  return out.sort((x, y) => (y.req - x.req));
+  return fl;
 }
-function wVal(f) { const v = S.wvalues[f.k]; return v === undefined ? (f.def || '') : v; }
+// Live lists from Cato. Cato's state list ignores the country it's given and returns every
+// country's states (IDs like "US-IL"), so it's loaded once and filtered by the ID prefix.
+function lookupFor(kind, id) {
+  if (kind !== 'countryState') return S.lookups[kind + '|' + id];
+  const L = S.lookups['countryState|*'];
+  if (!L || L.status !== 'ok') return L;
+  const pre = String(id).toUpperCase() + '-';
+  return { status: 'ok', items: L.items.filter(i => i.v.toUpperCase().startsWith(pre)) };
+}
+async function ensureLookup(kind, parentType, parentId) {
+  const all = kind === 'countryState', ck = kind + '|' + (all ? '*' : parentId);
+  if (S.lookups[ck]) return; // loaded, loading, or failed (retried after an account switch)
+  S.lookups[ck] = { status: 'loading', items: [] };
+  try {
+    let items = [], from = 0;
+    for (let page = 0; page < 20; page++) {
+      const variables = { type: kind, limit: 1000, from };
+      if (!all) variables.entityInput = { type: parentType, id: parentId };
+      const r = await api('POST', '/api/read', { acct: S.acct, key: S.key, op: 'query.entityLookup', quiet: true, variables });
+      const el = r.ok && r.data && r.data.entityLookup; if (!el) { items = null; break; }
+      items.push(...(el.items || []));
+      from += 1000;
+      if (!(el.items || []).length || items.length >= (el.total || 0)) break;
+    }
+    S.lookups[ck] = items ? { status: 'ok', items: items.map(i => ({ v: String(i.entity.id), l: `${i.entity.name} (${i.entity.id})` })).sort((a, b) => a.l.localeCompare(b.l)) } : { status: 'err', items: [] };
+  } catch (e) { S.lookups[ck] = { status: 'err', items: [] }; }
+  render();
+}
+function wantLookups(values) {
+  for (const [k, v] of Object.entries(values || S.wvalues)) if (/(^|\.)country_code$/.test(k) && v && !String(v).startsWith('@link:')) ensureLookup('countryState', 'country', v);
+}
+function wVal(f, form) { const vals = form ? form.values : S.wvalues, v = vals[f.k]; return v === undefined ? (f.def || '') : v; }
 function writeValues(type) {
-  const vals = {}, errs = {};
-  for (const f of writeFields(type)) {
-    let v = wVal(f);
-    if (v === undefined || v === null || String(v).trim() === '') { if (f.req) errs[f.k] = 'Required'; continue; }
-    if (f.type === 'number') { const n = Number(v); if (Number.isNaN(n)) { errs[f.k] = 'Must be a number'; continue; } v = n; }
-    else if (f.type === 'bool') v = String(v) === 'true';
-    else if (f.type === 'lines') { v = String(v).split(/\r?\n|,/).map(s => s.trim()).filter(Boolean); if (f.elem === 'number') v = v.map(Number); }
-    else if (f.type === 'json') { try { v = JSON.parse(v); } catch (e) { errs[f.k] = 'Not valid JSON: ' + e.message; continue; } }
-    vals[f.k] = v;
-  }
+  const { vals, errs } = CTFC_FIELDS.assemble(writeFields(type), f => wVal(f));
   if (!/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(S.wLabel || '')) errs._label = 'Start with a letter or _, then letters, numbers, _ or -';
   return { vals, errs };
+}
+// Fields with a heading each time the group (nested object) changes.
+function groupedFieldsHTML(list, errs, form) {
+  let prev = null, h = '';
+  for (const f of list) {
+    if (f.group !== prev) { if (f.group) h += `<div class="fgroup">${esc(f.group)}</div>`; prev = f.group; }
+    h += fieldHTML(f, wVal(f, form), 'write', errs[f.k], form);
+  }
+  return h;
 }
 function suggestLabel() { const n = S.wvalues.name; return n ? String(n).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, '_$1').slice(0, 60) : ''; }
 function writeCatalogHTML() {
@@ -494,48 +595,57 @@ function writeOutputHTML() {
   let body = '';
   if (S.wbusy) body += `<div class="spin">${esc(S.wbusy)}</div>`;
   if (S.wErr) body += `<div class="errbox">${esc(S.wErr)}</div>`;
-  if (ap) body += `<div class="${ap.ok ? 'applied' : 'errbox'}">${ap.ok ? (ap.kind === 'destroy' ? `Destroyed ${esc(ap.address)}.` : `Created ${esc(ap.address)}.`) : `Apply failed for ${esc(ap.address)}. ${ap.inState ? 'Part of it exists in state, so it stays managed here.' : 'Nothing was kept.'}`}</div><details${ap.ok ? '' : ' open'}><summary>Terraform output</summary><pre class="log">${esc(ap.output)}</pre></details>`;
+  if (ap) {
+    const n = (ap.addresses || [ap.address]).length, kept = (ap.kept || []).length;
+    const okMsg = ap.kind === 'update' ? `Updated ${esc(ap.address)}.` : ap.kind === 'destroy' ? `Destroyed ${esc(ap.address)}.` : n > 1 ? `Created ${n} resources.` : `Created ${esc(ap.address)}.`;
+    const badMsg = ap.kind === 'update' ? `Update failed for ${esc(ap.address)}. Your new settings are kept in the config, so running the plan again retries them.` : ap.kind === 'destroy' ? `Destroy failed for ${esc(ap.address)}. ${kept ? `${kept} resource${kept === 1 ? ' is' : 's are'} still in state and stay managed here.` : ''}` : n > 1 ? `Apply failed. ${kept ? `${kept} of ${n} resources were created and stay managed here (see States). The rest were not kept.` : 'Nothing was created.'}` : `Apply failed for ${esc(ap.address)}. ${ap.inState ? 'Part of it exists in state, so it stays managed here.' : 'Nothing was kept.'}`;
+    body += `<div class="${ap.ok ? 'applied' : 'errbox'}">${ap.ok ? okMsg : badMsg} <button class="linkbtn" data-act="view" data-v="states">Open States</button></div><details${ap.ok ? '' : ' open'}><summary>Terraform output</summary><pre class="log">${esc(ap.output)}</pre></details>`;
+  }
   if (p && !ap) {
     const c = p.summary ? p.summary.counts : null, un = p.summary ? p.summary.unexpected : [];
     body += c ? `<div class="sumpills">${c.create ? `<span class="pill st-ok">${c.create} to add</span>` : ''}${c.update ? `<span class="pill st-warn">${c.update} to change</span>` : ''}${c.replace ? `<span class="pill st-bad">${c.replace} to replace</span>` : ''}${c.delete ? `<span class="pill st-bad">${c.delete} to destroy</span>` : ''}${!c.create && !c.update && !c.replace && !c.delete ? '<span class="pill plain">No changes</span>' : ''}</div>` : '';
+    if (p.kind === 'update' && c && c.replace) body += `<div class="callout bad"><b>This edit replaces the resource.</b><p>Cato can't change one of these settings in place, so Terraform will destroy it and create it again. It gets a new ID and anything attached to it may be affected.</p></div>`;
+    if (p.kind === 'update' && c && !c.update && !c.replace) body += `<div class="callout"><b>No changes.</b><p>The values match what's already in Cato.</p></div>`;
     if (un.length) body += `<div class="callout bad"><b>This plan also changes things you didn't ask for:</b><p class="mono">${un.map(u => esc(u.action + ' ' + u.address)).join('<br>')}</p><p>Usually this means something was changed outside Terraform (drift). Read the plan before applying.</p><label class="switch"><input type="checkbox" data-ack${S.ackUnexpected ? ' checked' : ''}><span>I've read the plan and want to apply these changes too</span></label></div>`;
     body += `<pre class="code plan">${planLinesHTML(p.output)}</pre>`;
   }
   if (!body) body = '<div class="empty">Plan shows exactly what Terraform will do in the account. Nothing changes until you approve and apply.</div>';
   let btns = '';
   if (!S.wbusy) {
-    if (p && !ap) btns = `<button class="btn danger" data-act="w-approve"${p.summary && p.summary.unexpected.length && !S.ackUnexpected ? ' disabled' : ''}>Approve and apply to ${esc(a.name)}…</button><button class="btn ghost" data-act="w-discard">Discard plan</button>`;
-    else if (ap) btns = '<button class="btn" data-act="w-reset">Make another change</button>';
-    else btns = `<button class="btn primary" data-act="w-plan"${S.wType ? '' : ' disabled'}>Run plan</button>`;
+    if (p && !ap) btns = `<button class="btn danger" data-act="w-approve"${p.summary && p.summary.unexpected.length && !S.ackUnexpected ? ' disabled' : ''}>Approve and apply to ${esc(a.name)}…</button><button class="btn ghost" data-act="w-discard">Discard plan</button>${S.wEdit && S.view === 'run' ? '<button class="btn ghost" data-act="w-edit-cancel-discard">Cancel edit</button>' : ''}`;
+    else if (ap) btns = S.wEdit && ap.ok ? '<button class="btn" data-act="w-edit-cancel">Back to States</button>' : S.wmode === 'template' && S.view === 'run' ? '<button class="btn" data-act="w-reset">Run the template again</button>' : '<button class="btn" data-act="w-reset">Make another change</button>';
+    else btns = `<button class="btn primary" data-act="w-plan"${(S.wmode === 'template' ? runTpl() : S.wType) ? '' : ' disabled'}>${S.wEdit ? 'Run plan for this edit' : S.wmode === 'template' && S.trun && S.trun.input === 'csv' ? 'Run plan for every CSV row' : 'Run plan'}</button>${S.wEdit ? '<button class="btn ghost" data-act="w-edit-cancel">Cancel edit</button>' : ''}`;
   }
   return `<div class="out-head"><div class="out-title"><b>Run</b><span class="out-meta">${p && !ap ? 'Plan ready · waiting for your approval' : ''}</span></div></div>${body}<div class="btn-row">${btns}</div>${resourcesHTML()}`;
 }
 function resourcesHTML() {
-  const r = S.resources; if (!r) return '';
-  const addrs = r.managed.flatMap(m => m.addresses);
-  return `<div class="divider"></div><div class="out-head"><div class="out-title"><b>Managed here</b><span class="out-meta">${addrs.length} resource${addrs.length === 1 ? '' : 's'} in this account's workspace</span></div><button class="btn ghost sm" data-act="w-refresh-res">Refresh</button></div>
-  ${addrs.length ? `<div class="mres">${addrs.map(x => `<div class="mres-row"><code title="${esc(x)}">${esc(x)}</code>${r.state.length && !r.state.includes(x) ? '<span class="pill st-warn plain">Not in state</span>' : ''}<button class="btn ghost sm" data-act="w-destroy" data-id="${esc(x)}"${S.wbusy || S.plan ? ' disabled' : ''}>Destroy…</button></div>`).join('')}</div>` : '<p class="tagline">Nothing created from this console yet. Existing resources made in the CMA are not managed here (import comes in a later version).</p>'}
-  <p class="tagline" style="margin-top:8px">Workspace folder: <span class="mono">${esc(r.folder)}</span></p>`;
+  const r = S.resources; if (!r || S.view !== 'run') return '';
+  const n = r.managed.reduce((x, m) => x + m.addresses.length, 0);
+  return `<div class="divider"></div><div class="out-head"><div class="out-title"><b>Managed here</b><span class="out-meta">${n} resource${n === 1 ? '' : 's'} in this account's workspace</span></div><button class="btn ghost sm" data-act="view" data-v="states">Open States</button></div><p class="tagline">See, check and destroy everything in this account's Terraform state under States.</p>`;
 }
+function wmodeSegHTML() { const t = S.wmode === 'template'; return `<div class="inmode wmode" role="group" aria-label="What to run"><button data-act="wmode" data-v="single" aria-pressed="${!t}">Single resource</button><button data-act="wmode" data-v="template" aria-pressed="${t}">Template</button></div>`; }
 function writeViewHTML() {
   const t = S.st.terraform;
   if (!t.found) return `<div class="page"><div class="callout warn"><b>Terraform isn't installed for the console yet.</b><p>Run <span class="mono">setup.bat</span> in the console folder. It downloads Terraform into the console's own bin folder. Or set the path to an existing terraform.exe under Setup.</p><button class="btn" data-act="view" data-v="setup">Open Setup</button></div></div>`;
   if (!S.schema) return `<div class="page"><div class="callout"><b>Load the Cato provider schema</b><p>The console downloads the Cato Terraform provider once and reads its schema, so every write form matches the provider exactly. This takes up to a minute the first time.</p><button class="btn primary" data-act="fetch-schema"${S.wbusy ? ' disabled' : ''}>${S.wbusy ? 'Loading…' : 'Load provider schema'}</button>${S.setupLog ? `<pre class="log">${esc(S.setupLog)}</pre>` : ''}</div></div>`;
   if (!canWrite()) return `<div class="page"><div class="locked"><b>Writing is locked for this key.</b><p>Pick a write (Edit) key for ${esc(acct(S.acct).name)} to plan changes.</p><button class="btn" data-act="ctx">Change key</button></div></div>`;
+  if (S.wmode === 'template') return `<div class="run">${templateRunHTML()}</div>`;
   if (!S.wType) S.wType = Object.keys(S.schema.resources).sort().find(x => x === 'cato_socket_site') || Object.keys(S.schema.resources).sort()[0];
+  wantLookups();
   const type = S.wType, info = wInfo(type), fields = writeFields(type), errs = S.wErrs || {};
   const req = fields.filter(f => f.req), opt = fields.filter(f => !f.req);
   const { vals } = writeValues(type);
   const preview = { resource: { [type]: { [S.wLabel || '<name>']: vals } } };
   return `<div class="run">
-    <section class="pane cat" aria-label="Resources"><div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')}</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
+    <section class="pane cat" aria-label="Resources">${wmodeSegHTML()}<div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')}</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
     <section class="pane form" aria-label="Values"><div class="pane-h"><div><div class="eyebrow">${esc(info.group)}</div><h2>${esc(info.name)}</h2></div></div>
       <p class="apiline"><span class="tag">Terraform</span><code>${esc(type)}</code><a href="https://registry.terraform.io/providers/catonetworks/cato/latest/docs/resources/${esc(type.replace(/^cato_/, ''))}" target="_blank" rel="noopener">Provider docs ↗</a></p>
+      ${S.wEdit ? `<div class="callout edit"><b>Editing ${esc(S.wEdit.address)}</b><p>These are its current settings. Change what you need (optional settings are below), then run the plan. The plan shows whether Cato can change it in place or has to replace it.</p><button class="btn ghost sm" data-act="w-edit-cancel">Cancel edit</button></div>` : ''}
       <div class="form-grid">
-        <div class="field${errs._label ? ' has-err' : ''}"><label for="f_wl">Terraform name<span class="req">Required</span></label><input id="f_wl" data-wlabel type="text" class="mono" value="${esc(S.wLabel)}" placeholder="${esc(suggestLabel() || 'e.g. lab_branch_01')}" autocomplete="off" spellcheck="false">${errs._label ? `<div class="err">${esc(errs._label)}</div>` : '<div class="hint">How this resource is known in Terraform. Letters, numbers, _ and -.</div>'}</div>
-        ${req.map(f => fieldHTML(f, wVal(f), 'write', errs[f.k])).join('')}
+        <div class="field${errs._label ? ' has-err' : ''}"><label for="f_wl">Terraform name<span class="req">Required</span></label><input id="f_wl" data-wlabel type="text" class="mono" value="${esc(S.wLabel)}"${S.wEdit ? ' disabled title="The name of an existing resource can\'t change here."' : ''} placeholder="${esc(suggestLabel() || 'e.g. lab_branch_01')}" autocomplete="off" spellcheck="false">${errs._label ? `<div class="err">${esc(errs._label)}</div>` : '<div class="hint">How this resource is known in Terraform. Letters, numbers, _ and -.</div>'}</div>
+        ${groupedFieldsHTML(req, errs, formOf('single'))}
       </div>
-      ${opt.length ? `<details class="more"${S.moreOpen ? ' open' : ''} data-more><summary>Optional settings (${opt.length})</summary><div class="form-grid">${opt.map(f => fieldHTML(f, wVal(f), 'write', errs[f.k])).join('')}</div></details>` : ''}
+      ${opt.length ? `<details class="more"${S.moreOpen ? ' open' : ''} data-more><summary>Optional settings (${opt.length})</summary><div class="form-grid">${groupedFieldsHTML(opt, errs, formOf('single'))}</div></details>` : ''}
       <details class="more"><summary>What will be written (${esc(type)}.tf.json)</summary><div class="code-wrap"><pre class="code" id="wpreview">${esc(JSON.stringify(preview, null, 2))}</pre></div></details>
     </section>
     <section class="pane out" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section></div>`;
@@ -554,7 +664,10 @@ async function wPlan() {
   if (!S.wLabel && suggestLabel()) { S.wLabel = suggestLabel(); return wPlan(); }
   S.wErrs = errs; if (Object.keys(errs).length) { render(); toast('Fix the highlighted fields first.'); return; }
   S.wbusy = 'Running terraform plan… (the first run in an account also runs terraform init)'; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
-  try { const r = await api('POST', '/api/tf/plan', { acct: S.acct, key: S.key, type: S.wType, label: S.wLabel, values: vals }); if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`; }
+  try {
+    const r = S.wEdit ? await api('POST', '/api/tf/plan-update', { acct: S.acct, key: S.key, address: S.wEdit.address, values: vals }) : await api('POST', '/api/tf/plan', { acct: S.acct, key: S.key, type: S.wType, label: S.wLabel, values: vals });
+    if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`;
+  }
   catch (e) { S.wErr = e.message; }
   S.wbusy = null; render();
 }
@@ -568,7 +681,7 @@ function approveModal() {
   const a = acct(S.acct), p = S.plan, prod = a.env === 'PROD', c = p.summary ? p.summary.counts : {};
   return `<div class="modal-h"><h2>Apply this plan?</h2><button class="btn ghost sm" data-act="m-close">Close</button></div>
   <div class="modal-b"><div class="confirm-banner"><span>WRITE · CHANGES GO LIVE</span><b>${esc(a.name)}</b><span class="cb-line"><span class="cb-env env-${a.env}">${ENV_LABEL[a.env]}</span><span class="mono">Account ${esc(a.id)}</span>${keyChip(keyOf(S.key))}</span></div>
-  <p class="m0">${p.kind === 'destroy' ? `Terraform will <b>destroy ${esc(p.address)}</b>` : `Terraform will create <b>${esc(p.address)}</b>`}${c.update || c.replace || (c.delete && p.kind !== 'destroy') ? ', plus the other changes listed in the plan' : ''}. This changes the live account.</p>
+  <p class="m0">${p.kind === 'update' ? `Terraform will <b>${c.replace ? 'replace (destroy and recreate)' : 'update'} ${esc(p.address)}</b>` : p.kind === 'destroy' ? `Terraform will <b>destroy ${esc(p.address)}</b>` : (p.addresses || []).length > 1 ? `Terraform will create <b>${p.addresses.length} resources</b>` : `Terraform will create <b>${esc(p.address)}</b>`}${(p.summary && p.summary.unexpected.length) ? ', plus the other changes listed in the plan' : ''}. This changes the live account.</p>
   ${prod ? `<div class="field"><label for="confirmName">This is a Production account. Type <b>${esc(a.name)}</b> to confirm.</label><input id="confirmName" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(a.name)}"></div>` : ''}</div>
   <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn danger" id="applyBtn" data-act="m-apply"${prod ? ' disabled' : ''}>Apply to ${esc(a.name)}</button></div>`;
 }
@@ -576,9 +689,9 @@ async function wApply() {
   const confirm = ($('confirmName') || {}).value || '';
   closeModal();
   S.wbusy = 'Applying… Terraform is making the change in Cato.'; render();
-  try { S.applied = await api('POST', '/api/tf/apply', { acct: S.acct, key: S.key, runId: S.plan.runId, confirm }); S.plan = null; }
+  try { S.applied = await api('POST', '/api/tf/apply', { acct: S.acct, key: S.key, runId: S.plan.runId, confirm }); S.plan = null; if (S.applied.kind === 'update' && S.applied.ok && S.wEdit) S.wEdit.done = true; }
   catch (e) { S.wErr = e.message; }
-  S.wbusy = null; render(); loadResources();
+  S.wbusy = null; S.tfstate = null; render(); loadResources();
 }
 
 /* ---------- setup + history ---------- */
@@ -613,6 +726,8 @@ function render() {
   if (S.view === 'accounts') m.innerHTML = accountsViewHTML();
   else if (S.view === 'history') m.innerHTML = historyViewHTML();
   else if (S.view === 'setup') m.innerHTML = setupViewHTML();
+  else if (S.view === 'templates') m.innerHTML = templatesViewHTML();
+  else if (S.view === 'states') m.innerHTML = accounts().length ? statesViewHTML() : onboardHTML();
   else if (!accounts().length) m.innerHTML = onboardHTML();
   else if (S.mode === 'write') m.innerHTML = writeViewHTML();
   else m.innerHTML = S.catalog ? readViewHTML() : '<div class="page"><div class="spin">Loading catalog…</div></div>';
@@ -621,7 +736,16 @@ function render() {
 /* ---------- actions ---------- */
 async function guard(fn) { try { await fn(); } catch (e) { toast(e.message); } }
 const ACT = {
-  view: async el => { S.view = el.dataset.v; S.lockPop = false; if (S.view === 'history') { S.history = null; render(); S.history = await api('GET', '/api/history'); } if (S.view === 'run' && S.mode === 'write') { await loadSchema(); loadResources(); } },
+  'pick-open': el => { const k = el.dataset.k; S.picker = S.picker === k ? null : k; S.pickerQ = ''; render(); const q = document.querySelector('.pk-q'); if (q) q.focus(); const on = document.querySelector('#pk-list .pk-row.on'); if (on) on.scrollIntoView({ block: 'nearest' }); return false; },
+  'pick-set': el => { const form = formOf(el.dataset.form), k = el.dataset.k; if (!form) return false; setChoice(form, k, el.dataset.v); S.picker = null; S.pickerQ = ''; render(); const b = document.getElementById(form.id === 'single' ? 'f_write_' + k : `f_${form.id}_${k}`); if (b) b.focus(); return false; },
+  'pick-fav': async el => {
+    const c = el.dataset.v, favs = favCountries(), next = favs.includes(c) ? favs.filter(x => x !== c) : [...favs, c];
+    S.st.settings = { ...(S.st.settings || {}), favCountries: next };
+    const pf = S.picker ? pickerField(S.picker) : {}, l = $('pk-list'); if (pf.f && l) l.innerHTML = pickerListHTML(pf.f, S.pickerQ, pf.form);
+    try { const r = await api('POST', '/api/settings', { favCountries: next }); S.st.settings = { ...S.st.settings, ...r.settings }; } catch (e) { toast('Could not save favourites: ' + e.message); }
+    return false;
+  },
+  view: async el => { S.view = el.dataset.v; S.lockPop = false; if (S.view === 'states') S.tfstate = null; if (S.view === 'history') { S.history = null; render(); S.history = await api('GET', '/api/history'); } if (S.view === 'run' && S.mode === 'write') { await loadSchema(); loadResources(); } },
   mode: async el => {
     const m = el.dataset.v; if (m === S.mode) return;
     if (m === 'write' && !canWrite()) { S.lockPop = true; return; }
@@ -680,12 +804,17 @@ const ACT = {
   'copy-req': () => { copyText(requestText()); return false; },
   'dl-csv': () => { download(opInfo(curOp()).id.replace(/\./g, '_') + '.csv', toCSV(resultRows()), 'text/csv'); return false; },
   'dl-json': () => { download(opInfo(curOp()).id.replace(/\./g, '_') + '.json', JSON.stringify(S.out.runs.length === 1 ? S.out.runs[0].data : S.out.runs, null, 2), 'application/json'); return false; },
-  'write-type': el => { if (S.plan) { toast('Apply or discard the current plan first.'); return false; } S.wType = el.dataset.id; S.wvalues = {}; S.wLabel = ''; S.wErrs = {}; S.applied = null; S.wErr = null; },
-  'w-plan': () => { wPlan(); return false; },
+  'write-type': el => { if (S.plan) { toast('Apply or discard the current plan first.'); return false; } if (S.wEdit) { toast(`You're editing ${S.wEdit.address}. Press Cancel edit (next to Run plan) to leave it.`); return false; } S.wType = el.dataset.id; S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wErrs = {}; S.applied = null; S.wErr = null; },
+  'w-plan': () => { if (S.wmode === 'template') tPlan(); else wPlan(); return false; },
   'w-approve': () => { openModal(approveModal()); return false; },
   'm-apply': () => { wApply(); return false; },
+  'w-edit-cancel-discard': async () => { await api('POST', '/api/tf/discard', { acct: S.acct }); S.plan = null; S.ackUnexpected = false; ACT['w-edit-cancel'](); },
   'w-discard': async () => { await api('POST', '/api/tf/discard', { acct: S.acct }); S.plan = null; S.ackUnexpected = false; loadResources(); },
-  'w-reset': () => { S.applied = null; S.wErr = null; S.wvalues = {}; S.wLabel = ''; },
+  'w-reset': () => {
+    S.applied = null; S.wErr = null;
+    if (S.wmode === 'template' && S.trun) { const input = S.trun.input; startRun(S.trun.tplId); S.trun.input = input; return; }
+    S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wEdit = null;
+  },
   'w-destroy': el => { wDestroyPlan(el.dataset.id); return false; },
   'w-refresh-res': () => { loadResources(); return false; },
   'fetch-schema': async () => {
@@ -707,7 +836,7 @@ async function testKey(id) {
 function switchAccount(acctId, keyId, quiet) {
   const changed = acctId !== S.acct;
   S.acct = acctId; S.key = keyId || bestKey(acctId, S.mode === 'write'); S.selAcct = acctId; persist();
-  if (changed) { S.values = {}; S.out = null; S.plan = null; S.applied = null; S.wErr = null; S.resources = null; S.csvText = ''; }
+  if (changed) { S.values = {}; S.out = null; S.plan = null; S.applied = null; S.wErr = null; S.resources = null; S.csvText = ''; S.tfstate = null; S.lookups = {}; }
   if (S.mode === 'write' && !canWrite()) { S.mode = 'read'; if (!quiet) toast(`Now in ${acct(acctId).name}. This key is read-only, so you're in Read mode.`); }
   else if (!quiet) toast(`Now working in ${acct(acctId).name} (${acctId})`);
   render(); if (S.mode === 'write') loadResources();
@@ -715,6 +844,7 @@ function switchAccount(acctId, keyId, quiet) {
 document.addEventListener('click', async e => {
   if (e.target === $('modal')) { closeModal(); return; }
   const el = e.target.closest('[data-act]');
+  if (S.picker && !e.target.closest('.picker')) { S.picker = null; S.pickerQ = ''; if (!el) { render(); return; } }
   if (S.lockPop && !e.target.closest('.lockpop') && !(el && el.dataset.act === 'mode' && el.dataset.v === 'write')) { S.lockPop = false; if (!el) { render(); return; } }
   if (!el) return;
   const fn = ACT[el.dataset.act]; if (!fn) return;
@@ -723,8 +853,17 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (el.dataset.pickq !== undefined) { S.pickerQ = el.value; const { f, form } = pickerField(el.dataset.pickq), l = $('pk-list'); if (f && l) l.innerHTML = pickerListHTML(f, S.pickerQ, form); return; }
   if (el.dataset.field && el.dataset.scope === 'read') { S.values[el.dataset.field] = el.value; if (S.readErrs) delete S.readErrs[el.dataset.field]; if (S.out) { /* keep results */ } }
-  else if (el.dataset.field && el.dataset.scope === 'write') { S.wvalues[el.dataset.field] = el.value; const p = $('wpreview'); if (p) { const { vals } = writeValues(S.wType); p.textContent = JSON.stringify({ resource: { [S.wType]: { [S.wLabel || '<name>']: vals } } }, null, 2); } }
+  else if (el.dataset.field && el.dataset.scope === 'write') {
+    const k = el.dataset.field, form = formOf(el.dataset.form); if (!form) return;
+    if (el.dataset.linksel !== undefined) { form.values[k] = el.value; if (form.onChange) form.onChange(k); render(); return; }
+    if (el.dataset.choice !== undefined) {
+      if (el.value === '__other__') { form.other[k] = true; form.values[k] = ''; if (form.onChange) form.onChange(k); render(); const o = $(`${el.id}_other`); if (o) o.focus(); return; }
+      if (setChoice(form, k, el.value)) { render(); return; }
+    } else { form.values[k] = el.value; if (form.onChange) form.onChange(k); }
+    if (form.errs && form.errs[k]) { delete form.errs[k]; const fd = el.closest('.field'); if (fd) { fd.classList.remove('has-err'); const er = fd.querySelector('.err'); if (er) er.remove(); } }
+    const p = $('wpreview'); if (p && form.id === 'single') { const { vals } = writeValues(S.wType); p.textContent = JSON.stringify({ resource: { [S.wType]: { [S.wLabel || '<name>']: vals } } }, null, 2); } }
   else if (el.dataset.wlabel !== undefined) { S.wLabel = el.value.trim(); }
   else if (el.dataset.search !== undefined) { S.search = el.value; $('catalog').innerHTML = catalogHTML(); }
   else if (el.dataset.wsearch !== undefined) { S.wsearch = el.value; $('wcatalog').innerHTML = writeCatalogHTML(); }
@@ -735,11 +874,14 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('toggle', e => { if (!e.target.dataset) return; if (e.target.dataset.more !== undefined) S.moreOpen = e.target.open; if (e.target.dataset.moreread !== undefined) S.moreRead = e.target.open; }, true);
 document.addEventListener('change', e => { const el = e.target; if (el.dataset.csvfile !== undefined && el.files && el.files[0]) readFile(el.files[0]); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (S.lockPop) { S.lockPop = false; render(); } else if (!$('modal').hidden) closeModal(); } });
+document.addEventListener('keydown', e => {
+  if (S.picker && e.key === 'Escape') { S.picker = null; S.pickerQ = ''; render(); return; }
+  if (S.picker && e.key === 'Enter' && e.target.dataset.pickq !== undefined) { e.preventDefault(); const b = document.querySelector('#pk-list .pk-name'); if (b) b.click(); return; }
+  if (e.key === 'Escape') { if (S.lockPop) { S.lockPop = false; render(); } else if (!$('modal').hidden) closeModal(); } });
 document.addEventListener('dragover', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.add('over'); });
 document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.remove('over'); });
 document.addEventListener('drop', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (!z) return; z.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) readFile(f); });
-function readFile(f) { const r = new FileReader(); r.onload = () => { S.csvText = String(r.result); S.csvName = f.name; S.out = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
+function readFile(f) { if (S.mode === 'write' && S.wmode === 'template' && S.trun && S.view === 'run') return readRunCsv(f); const r = new FileReader(); r.onload = () => { S.csvText = String(r.result); S.csvName = f.name; S.out = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
 
 /* ---------- start ---------- */
 (async function init() {
@@ -747,8 +889,9 @@ function readFile(f) { const r = new FileReader(); r.onload = () => { S.csvText 
   try {
     await refreshState();
     render();
-    const [cat] = await Promise.all([fetch('/catalog/read.json').then(r => r.json()), loadSchema()]);
-    S.catalog = cat;
+    const getJSON = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
+    const [cat, enums, geo] = await Promise.all([fetch('/catalog/read.json').then(r => r.json()), getJSON('/catalog/enums.json'), getJSON('/catalog/geo.json'), loadSchema()]);
+    S.catalog = cat; S.enums = enums; S.geo = geo;
     if (!accounts().length) S.view = 'run';
     render();
   } catch (e) { $('main').innerHTML = `<div class="page"><div class="callout bad"><b>Could not start.</b><p>${esc(e.message)}</p></div></div>`; }

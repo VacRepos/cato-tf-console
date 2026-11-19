@@ -21,7 +21,13 @@ function config() {
   return { res, prov };
 }
 const statePath = path.join(cwd, 'terraform.tfstate');
-const state = () => fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : { resources: [] };
+// State is written in Terraform's real v4 layout so the console's state reader is tested too.
+const state = () => {
+  if (!fs.existsSync(statePath)) return { resources: [] };
+  const j = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  return { resources: (j.resources || []).map(r => ({ address: `${r.type}.${r.name}`, id: r.instances[0].attributes.id, name: r.instances[0].attributes.name, cfg: r.instances[0].attributes.__cfg, tainted: r.instances[0].status === 'tainted' })) };
+};
+const saveState = st => fs.writeFileSync(statePath, JSON.stringify({ version: 4, serial: Date.now(), resources: st.resources.map(r => ({ mode: 'managed', type: r.address.split('.')[0], name: r.address.split('.')[1], provider: 'provider["registry.terraform.io/catonetworks/cato"]', instances: [{ ...(r.tainted ? { status: 'tainted' } : {}), attributes: { id: r.id, name: r.name, __cfg: r.cfg } }] })) }));
 const cmd = args[0];
 if (cmd === 'version') { out(JSON.stringify({ terraform_version: '1.6.6', provider_selections: fs.existsSync(path.join(cwd, '.terraform')) ? { 'registry.terraform.io/catonetworks/cato': '0.0.92' } : {} })); process.exit(0); }
 if (cmd === 'init') { fs.mkdirSync(path.join(cwd, '.terraform'), { recursive: true }); fs.writeFileSync(path.join(cwd, '.terraform.lock.hcl'), '# lock'); out('Terraform has been successfully initialized!'); process.exit(0); }
@@ -38,12 +44,14 @@ if (cmd === 'plan') {
   }
   const have = new Set(state().resources.map(r => r.address));
   const changes = [];
+  const cur = Object.fromEntries(state().resources.map(r => [r.address, r]));
   for (const a of Object.keys(res)) if (!have.has(a)) changes.push({ address: a, actions: ['create'], values: res[a].values });
+    else if (cur[a].cfg && cur[a].cfg !== JSON.stringify(res[a].values)) changes.push({ address: a, actions: JSON.parse(cur[a].cfg).site_type !== res[a].values.site_type ? ['delete', 'create'] : ['update'], values: res[a].values });
   for (const a of have) if (!res[a]) changes.push({ address: a, actions: ['delete'] });
   const outFile = (args.find(x => x.startsWith('-out=')) || '').slice(5);
   fs.writeFileSync(path.join(cwd, outFile), JSON.stringify({ changes, variables: { cato_token: process.env.TF_VAR_cato_token } }));
   out('Terraform will perform the following actions:\n');
-  for (const c of changes) { if (c.actions[0] === 'create') out(`  # ${c.address} will be created\n  + resource "${c.address.split('.')[0]}" "${c.address.split('.')[1]}" {\n      + id = (known after apply)\n${Object.entries(c.values).map(([k, v]) => `      + ${k} = ${JSON.stringify(v)}`).join('\n')}\n    }\n`); else out(`  # ${c.address} will be destroyed\n  - resource "${c.address.split('.')[0]}" "${c.address.split('.')[1]}" {}\n`); }
+  for (const c of changes) { if (c.actions.join() === 'update' || c.actions.join() === 'delete,create') { out(`  # ${c.address} will be ${c.actions.join() === 'update' ? 'updated in-place' : 'replaced'}\n  ~ resource "${c.address.split('.')[0]}" "${c.address.split('.')[1]}" {}\n`); continue; } if (c.actions[0] === 'create') out(`  # ${c.address} will be created\n  + resource "${c.address.split('.')[0]}" "${c.address.split('.')[1]}" {\n      + id = (known after apply)\n${Object.entries(c.values).map(([k, v]) => `      + ${k} = ${JSON.stringify(v)}`).join('\n')}\n    }\n`); else out(`  # ${c.address} will be destroyed\n  - resource "${c.address.split('.')[0]}" "${c.address.split('.')[1]}" {}\n`); }
   out(`Plan: ${changes.filter(c => c.actions[0] === 'create').length} to add, 0 to change, ${changes.filter(c => c.actions[0] === 'delete').length} to destroy.`);
   process.exit(0);
 }
@@ -52,8 +60,8 @@ if (cmd === 'apply') {
   if (!process.env.TF_VAR_cato_token) fail('Error: No value for required variable cato_token');
   const p = JSON.parse(fs.readFileSync(path.join(cwd, args[args.length - 1]), 'utf8'));
   const st = state();
-  for (const c of p.changes) { if (c.actions[0] === 'create') { if (c.values.name === 'FAIL-ME') fail('Error: creating site: API error: invalid location'); st.resources.push({ address: c.address, id: String(100000 + st.resources.length) }); } else st.resources = st.resources.filter(r => r.address !== c.address); }
-  fs.writeFileSync(statePath, JSON.stringify(st));
+  for (const c of p.changes) { if (c.actions[0] === 'create') { if (c.values.name === 'FAIL-ME') { saveState(st); fail('Error: creating site: API error: invalid location'); } st.resources.push({ address: c.address, id: String(100000 + st.resources.length), name: c.values.name, cfg: JSON.stringify(c.values) }); } else if (c.actions.join() === 'update' || c.actions.join() === 'delete,create') { const r = st.resources.find(x => x.address === c.address); r.name = c.values.name; r.cfg = JSON.stringify(c.values); } else st.resources = st.resources.filter(r => r.address !== c.address); }
+  saveState(st);
   out(`Apply complete! Resources: ${p.changes.filter(c => c.actions[0] === 'create').length} added, 0 changed, ${p.changes.filter(c => c.actions[0] === 'delete').length} destroyed.`);
   process.exit(0);
 }

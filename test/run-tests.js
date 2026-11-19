@@ -103,6 +103,71 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
     const r = await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' }); assert.ok(r.j.ok);
     const res = (await api('POST', '/api/tf/resources', { acct: '12345', key: writeKey.id })).j; assert.strictEqual(res.managed.length, 0); assert.strictEqual(res.state.length, 0);
   });
+  // Templates, multi-resource runs and the States page.
+  let tpl;
+  await t('saves, lists and updates a template', async () => {
+    const r = await api('POST', '/api/templates', { name: 'Branch', description: 'site + host', items: [{ label: 'site', type: 'cato_socket_site', values: { site_type: 'BRANCH', connection_type: 'SOCKET_X1500' } }, { label: 'host', type: 'cato_static_host', values: { site_id: '@link:site' } }] });
+    assert.strictEqual(r.status, 200); tpl = r.j; assert.ok(tpl.id);
+    const u = await api('POST', '/api/templates', { ...tpl, name: 'Branch v2' }); assert.strictEqual(u.j.name, 'Branch v2');
+    const l = (await api('GET', '/api/templates')).j; assert.strictEqual(l.length, 1); assert.strictEqual(l[0].items[1].values.site_id, '@link:site');
+  });
+  await t('refuses templates with clashing resource names', async () => { const r = await api('POST', '/api/templates', { name: 'x', items: [{ label: 'a', type: 'cato_socket_site' }, { label: 'a', type: 'cato_static_host' }] }); assert.strictEqual(r.status, 400); });
+  const runRes = (pfx, extra = {}) => [
+    { type: 'cato_socket_site', label: `${pfx}_site`, values: { name: pfx, site_type: 'BRANCH', connection_type: 'SOCKET_X1500', native_range: { native_network_range: '10.80.0.0/24', local_ip: '10.80.0.1' }, ...extra } },
+    { type: 'cato_static_host', label: `${pfx}_host`, values: { name: pfx + '-host', ip: '10.80.0.5', site_id: '${cato_socket_site.' + pfx + '_site.id}' } }];
+  await t('plans and applies a multi-resource run as one deployment', async () => {
+    const p = (await api('POST', '/api/tf/plan-run', { acct: '12345', key: writeKey.id, name: 'br_one', resources: [...runRes('br1'), ...runRes('br2')], meta: { template: tpl.id, templateName: 'Branch v2', rows: 2 } })).j;
+    assert.ok(p.ok, p.output || p.error); assert.strictEqual(p.summary.counts.create, 4); assert.strictEqual(p.summary.unexpected.length, 0);
+    const a = (await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j; assert.ok(a.ok); assert.strictEqual(a.kept.length, 4);
+    const cfg = JSON.parse(fs.readFileSync(path.join(DATA, 'tf', '12345', 'dep_br_one.tf.json'), 'utf8'));
+    assert.strictEqual(cfg.resource.cato_static_host.br1_host.site_id, '${cato_socket_site.br1_site.id}');
+  });
+  await t('States groups resources by deployment, with names and IDs', async () => {
+    const st = (await api('POST', '/api/tf/state', { acct: '12345' })).j;
+    const g = st.groups.find(x => x.file === 'dep_br_one.tf.json'); assert.ok(g); assert.strictEqual(g.kind, 'deployment'); assert.strictEqual(g.template, 'Branch v2'); assert.strictEqual(g.rows, 2);
+    assert.strictEqual(g.resources.length, 4); assert.ok(g.resources.every(r => r.status === 'ok' && r.id));
+    assert.strictEqual(g.resources.find(r => r.address === 'cato_socket_site.br1_site').name, 'br1');
+  });
+  await t('edits a resource in place, and discarding restores it', async () => {
+    const c = (await api('POST', '/api/tf/config', { acct: '12345', address: 'cato_socket_site.br1_site' })).j; assert.strictEqual(c.values.name, 'br1'); assert.strictEqual(c.file, 'dep_br_one.tf.json');
+    const d = (await api('POST', '/api/tf/plan-update', { acct: '12345', key: writeKey.id, address: 'cato_socket_site.br1_site', values: { ...c.values, name: 'nope' } })).j; assert.ok(d.ok);
+    await api('POST', '/api/tf/discard', { acct: '12345' });
+    assert.strictEqual((await api('POST', '/api/tf/config', { acct: '12345', address: 'cato_socket_site.br1_site' })).j.values.name, 'br1');
+    const p = (await api('POST', '/api/tf/plan-update', { acct: '12345', key: writeKey.id, address: 'cato_socket_site.br1_site', values: { ...c.values, name: 'br1-renamed', description: 'edited' } })).j;
+    assert.ok(p.ok, p.output || p.error); assert.strictEqual(p.kind, 'update'); assert.strictEqual(p.summary.counts.update, 1); assert.strictEqual(p.summary.unexpected.length, 0);
+    const a = (await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j; assert.ok(a.ok);
+    const g = (await api('POST', '/api/tf/state', { acct: '12345' })).j.groups.find(x => x.file === 'dep_br_one.tf.json');
+    assert.strictEqual(g.resources.find(r => r.address === 'cato_socket_site.br1_site').name, 'br1-renamed');
+    assert.ok(!fs.existsSync(path.join(DATA, 'tf', '12345', 'dep_br_one.tf.json.editing')));
+  });
+  await t('an edit that forces a replace is reported as a replace', async () => {
+    const c = (await api('POST', '/api/tf/config', { acct: '12345', address: 'cato_socket_site.br2_site' })).j;
+    const p = (await api('POST', '/api/tf/plan-update', { acct: '12345', key: writeKey.id, address: 'cato_socket_site.br2_site', values: { ...c.values, site_type: 'DATACENTER' } })).j;
+    assert.strictEqual(p.summary.counts.replace, 1); await api('POST', '/api/tf/discard', { acct: '12345' });
+  });
+  await t('a run name or resource name can only be used once', async () => {
+    assert.match((await api('POST', '/api/tf/plan-run', { acct: '12345', key: writeKey.id, name: 'br_one', resources: runRes('zz') })).j.error, /already exists/);
+    assert.match((await api('POST', '/api/tf/plan-run', { acct: '12345', key: writeKey.id, name: 'br_dup', resources: runRes('br1') })).j.error, /already used/);
+  });
+  await t('destroys one resource out of a deployment', async () => {
+    const p = (await api('POST', '/api/tf/plan-destroy', { acct: '12345', key: writeKey.id, address: 'cato_static_host.br2_host' })).j; assert.ok(p.ok); assert.strictEqual(p.summary.counts.delete, 1);
+    const a = (await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j; assert.ok(a.ok);
+    const g = (await api('POST', '/api/tf/state', { acct: '12345' })).j.groups.find(x => x.file === 'dep_br_one.tf.json'); assert.strictEqual(g.resources.length, 3);
+  });
+  await t('a run that fails part-way keeps what it created', async () => {
+    const p = (await api('POST', '/api/tf/plan-run', { acct: '12345', key: writeKey.id, name: 'br_half', resources: [...runRes('ok1'), ...runRes('bad1', { name: 'FAIL-ME' })] })).j; assert.ok(p.ok);
+    const a = (await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j;
+    assert.strictEqual(a.ok, false); assert.ok(a.kept.includes('cato_socket_site.ok1_site')); assert.ok(!a.kept.some(x => /bad1/.test(x))); assert.ok(a.failed.includes('cato_socket_site.bad1_site'));
+    const cfg = JSON.parse(fs.readFileSync(path.join(DATA, 'tf', '12345', 'dep_br_half.tf.json'), 'utf8')); assert.ok(!cfg.resource.cato_socket_site.bad1_site);
+  });
+  await t('destroys a whole deployment', async () => {
+    for (const f of ['dep_br_one.tf.json', 'dep_br_half.tf.json']) {
+      const p = (await api('POST', '/api/tf/plan-destroy', { acct: '12345', key: writeKey.id, file: f })).j; assert.ok(p.ok, p.error);
+      const a = (await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j; assert.ok(a.ok);
+    }
+    const st = (await api('POST', '/api/tf/state', { acct: '12345' })).j; assert.ok(!st.groups.some(g => g.kind === 'deployment')); assert.ok(!st.unmanaged.length);
+  });
+  await t('deletes a template', async () => { assert.strictEqual((await api('DELETE', '/api/templates/' + tpl.id)).status, 200); assert.strictEqual((await api('GET', '/api/templates')).j.length, 0); });
   await t('history records reads, writes and key changes', async () => { const h = (await api('GET', '/api/history')).j; assert.ok(h.some(x => x.mode === 'write' && /Create cato_socket_site.lab_branch/.test(x.what))); assert.ok(h.some(x => x.mode === 'read')); assert.ok(h.some(x => /Key added/.test(x.what))); assert.ok(!JSON.stringify(h).includes('LABWRITEKEY')); });
   await t('replacing a key value updates last 4', async () => { const r = await api('POST', `/api/keys/${readKey.id}/replace`, { secret: 'LABREADKEY-0000000000-abcd' }); assert.strictEqual(r.j.last4, 'abcd'); });
   await t('cannot remove an account that still has a parent relationship', async () => { assert.strictEqual((await api('DELETE', '/api/accounts/9000')).status, 400); });

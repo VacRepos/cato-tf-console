@@ -7,6 +7,6 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node server/index.js",
-    "test": "node test/run-tests.js"
+    "test": "node test/fields-tests.js && node test/run-tests.js"
   }
 }

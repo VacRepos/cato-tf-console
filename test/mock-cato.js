@@ -19,6 +19,12 @@ function start(port) {
       }
       if (body.operationName === 'entityLookup') {
         if ((body.variables || {}).accountID !== key.acct) return send(200, { errors: [{ message: 'permission denied for account ' + body.variables.accountID }], data: null });
+        if (body.variables.type === 'countryState') {
+          // Like the real API: every country's states, parent ignored, paged with limit/from.
+          const all = [['US-IL', 'Illinois'], ['US-TX', 'Texas'], ['US-CA', 'California'], ['CA-ON', 'Ontario'], ['CA-QC', 'Quebec'], ['AU-NSW', 'New South Wales']].map(([id, name]) => ({ entity: { id, name, type: 'countryState' } }));
+          const from = body.variables.from || 0, lim = body.variables.limit || 1000;
+          return send(200, { data: { entityLookup: { items: all.slice(from, from + lim), total: all.length } } });
+        }
         const items = ['LAB-Core', 'LAB-Edge-01', 'LAB-Edge-02'].filter(n => !body.variables.search || n.includes(body.variables.search)).map((n, i) => ({ entity: { id: String(1000 + i), name: n, type: body.variables.type }, description: 'Lab site ' + i }));
         return send(200, { data: { entityLookup: { items, total: items.length } } });
       }

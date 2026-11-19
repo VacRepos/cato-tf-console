@@ -48,7 +48,7 @@ const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' 
 route('GET', '/api/state', () => ({
   version: VERSION, dataDir: store.DATA_DIR, secretStore: secrets.method(),
   accounts: db.accounts(), keys: db.keys().map(publicKey),
-  settings: { providerVersion: tf.DEFAULT_PROVIDER_VERSION, ...store.readJSON('settings.json', {}) },
+  settings: { providerVersion: tf.DEFAULT_PROVIDER_VERSION, favCountries: ['US'], ...store.readJSON('settings.json', {}) },
   terraform: tf.tfVersion(), schema: tf.schemaSummary(), regions: cato.REGIONS, catalogSource: cato.CATALOG.source
 }));
 
@@ -136,16 +136,66 @@ route('POST', '/api/tf/plan', async b => {
   if (!r.ok) store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan ${b.type}.${b.label}`, result: `Failed at ${r.step}`, ok: false });
   return r;
 });
+route('POST', '/api/tf/plan-run', async b => {
+  const ctx = resolve(b.acct, b.key, true);
+  const r = await tf.planDeployment({ account: ctx.account, url: ctx.url, token: ctx.token, name: b.name, resources: b.resources, meta: b.meta && typeof b.meta === 'object' ? { template: String(b.meta.template || ''), templateName: String(b.meta.templateName || ''), rows: Number(b.meta.rows) || null } : null });
+  if (!r.ok) store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan run ${b.name}`, result: `Failed at ${r.step}`, ok: false });
+  return r;
+});
 route('POST', '/api/tf/plan-destroy', async b => {
   const ctx = resolve(b.acct, b.key, true);
-  return tf.planDestroy({ account: ctx.account, url: ctx.url, token: ctx.token, address: b.address });
+  return tf.planDestroy({ account: ctx.account, url: ctx.url, token: ctx.token, address: b.address, file: b.file });
+});
+route('POST', '/api/tf/config', b => {
+  const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.');
+  return tf.resourceConfig({ account: a, address: String(b.address || '') });
+});
+route('POST', '/api/tf/plan-update', async b => {
+  const ctx = resolve(b.acct, b.key, true);
+  const r = await tf.planUpdate({ account: ctx.account, url: ctx.url, token: ctx.token, address: String(b.address || ''), values: b.values || {} });
+  if (!r.ok) store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan update ${b.address}`, result: `Failed at ${r.step}`, ok: false });
+  return r;
+});
+route('POST', '/api/tf/state', b => {
+  const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.');
+  return tf.stateView({ account: a });
+});
+
+// Templates: shared by all accounts. Each item is one Terraform resource with prefilled values.
+const TPL_ID = /^[a-z0-9]{6,24}$/;
+function cleanTemplate(t) {
+  const name = String(t.name || '').trim().slice(0, 80);
+  if (!name) throw httpErr(400, 'Give the template a name.');
+  const items = (Array.isArray(t.items) ? t.items : []).slice(0, 50).map(i => ({ label: String(i.label || ''), type: String(i.type || ''), values: i.values && typeof i.values === 'object' ? Object.fromEntries(Object.entries(i.values).filter(([k, v]) => typeof v === 'string' && v !== '').slice(0, 500)) : {} }));
+  for (const i of items) {
+    if (!/^[a-zA-Z_][a-zA-Z0-9_-]{0,40}$/.test(i.label)) throw httpErr(400, `“${i.label}” isn't a valid item name. Use letters, numbers, _ and -, starting with a letter or _.`);
+    if (!/^cato_[a-z0-9_]+$/.test(i.type)) throw httpErr(400, `Unknown resource type ${i.type}.`);
+  }
+  if (new Set(items.map(i => i.label)).size !== items.length) throw httpErr(400, 'Each resource in a template needs its own name.');
+  return { name, description: String(t.description || '').slice(0, 500), items };
+}
+route('GET', '/api/templates', () => store.readJSON('templates.json', []));
+route('POST', '/api/templates', b => {
+  const list = store.readJSON('templates.json', []), clean = cleanTemplate(b), now = new Date().toISOString();
+  let t = b.id ? list.find(x => x.id === b.id) : null;
+  if (b.id && !t) throw httpErr(404, 'That template no longer exists.');
+  if (t) Object.assign(t, clean, { updated: now });
+  else { t = { id: require('crypto').randomBytes(6).toString('hex'), ...clean, created: now, updated: now }; list.push(t); }
+  store.writeJSON('templates.json', list);
+  return t;
+});
+route('DELETE', '/api/templates/:id', (b, p) => {
+  const list = store.readJSON('templates.json', []);
+  if (!TPL_ID.test(p.id) || !list.some(x => x.id === p.id)) throw httpErr(404, 'Template not found.');
+  store.writeJSON('templates.json', list.filter(x => x.id !== p.id));
+  return { ok: true };
 });
 route('POST', '/api/tf/apply', async b => {
   const ctx = resolve(b.acct, b.key, true);
   if (ctx.account.env === 'PROD' && String(b.confirm || '').trim() !== ctx.account.name) throw httpErr(400, `Type the account name "${ctx.account.name}" to apply to Production.`);
   const r = await tf.apply({ account: ctx.account, token: ctx.token, runId: b.runId });
   touchKey(ctx.key.id, { lastUsed: new Date().toISOString() });
-  store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `${r.kind === 'destroy' ? 'Destroy' : 'Create'} ${r.address}`, result: r.ok ? 'Applied' : 'Apply failed', ok: r.ok });
+  store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `${r.kind === 'destroy' ? 'Destroy' : r.kind === 'update' ? 'Update' : 'Create'} ${r.address}`, result: r.ok ? 'Applied' : `Apply failed${r.kept && r.kept.length ? ` (${r.kept.length} kept in state)` : ''}`, ok: r.ok });
   return r;
 });
 route('POST', '/api/tf/discard', b => { const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.'); return tf.discard({ account: a }); });
@@ -159,6 +209,7 @@ route('POST', '/api/settings', b => {
   const s = store.readJSON('settings.json', {});
   if (b.tfPath !== undefined) { if (b.tfPath && !fs.existsSync(b.tfPath)) throw httpErr(400, 'No file at that path.'); s.tfPath = b.tfPath; }
   if (b.providerVersion !== undefined) s.providerVersion = String(b.providerVersion).trim() || undefined;
+  if (b.favCountries !== undefined) s.favCountries = (Array.isArray(b.favCountries) ? b.favCountries : []).map(String).filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 50);
   store.writeJSON('settings.json', s);
   return { ok: true, settings: s, terraform: tf.tfVersion() };
 });
@@ -195,7 +246,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, e.status || 500, { error: e.message || 'Server error' });
     }
   }
-  if (url.pathname === '/catalog/read.json') return send(res, 200, fs.readFileSync(path.join(__dirname, '..', 'catalog', 'read.json')), MIME['.json']);
+  const cat = url.pathname.match(/^\/catalog\/(read|enums|geo)\.json$/);
+  if (cat) return send(res, 200, fs.readFileSync(path.join(__dirname, '..', 'catalog', cat[1] + '.json')), MIME['.json']);
   let p = url.pathname === '/' ? '/index.html' : url.pathname;
   const fp = path.normalize(path.join(PUBLIC, p));
   if (!fp.startsWith(PUBLIC) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) return send(res, 404, 'Not found', 'text/plain');

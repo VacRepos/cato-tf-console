@@ -44,10 +44,12 @@ test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm 
   - Read mode: all queries, CSV batch, results table/JSON/request, downloads
   - Write mode: schema-driven forms, plan/apply/destroy
   - history and the Setup page
-- **0.2:**
-  - Templates for Read and Write: multi-step, fixed vs. asked values, saved
-  - CSV for Write and for templates, with Generate CSV
-  - write steps that reference earlier ones ("new site from step 1")
+- **0.2 (in progress):**
+  - done: dropdowns from Cato API enums, live state list, country/time zone pickers with favourites
+  - done: write templates (shared by all accounts), prefilled values, links between resources (`@link:<item>` becomes `${type.<run>_<item>.id}`)
+  - done: template runs by hand or one deployment per CSV row, planned and applied together (`dep_<name>.tf.json`)
+  - done: States page per account (reads terraform.tfstate), edit a resource in place, destroy a resource or a deployment
+  - next: read templates; "add row" editor for lists of objects; CSV for single resources
 - **0.3:**
   - import existing accounts using catocli export/import, bundled with an embedded Python
   - "plan shows no changes" check after an import

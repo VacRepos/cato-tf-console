@@ -107,26 +107,53 @@ function schemaSummary() {
   return { fetched: s.fetched, providerVersion: s.providerVersion, resourceCount: Object.keys(s.resources).length };
 }
 
-function resFiles(dir) { return fs.readdirSync(dir).filter(f => /^res_.+\.tf\.json$/.test(f)); }
-function addressesIn(file) {
-  try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); const out = []; for (const [t, m] of Object.entries(j.resource || {})) for (const n of Object.keys(m)) out.push(`${t}.${n}`); return out; } catch (e) { return []; }
+// Config files that Terraform reads: res_<name>.tf.json (one resource, from the single form) and
+// dep_<name>.tf.json (a deployment: every resource from one template run, CSV rows included).
+const CFG_RE = /^(res|dep)_.+\.tf\.json$/;
+function cfgFiles(dir) { return fs.readdirSync(dir).filter(f => CFG_RE.test(f)); }
+function readCfg(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } }
+function addressesOfCfg(j) { const out = []; for (const [t, m] of Object.entries((j && j.resource) || {})) for (const n of Object.keys(m)) out.push(`${t}.${n}`); return out; }
+function addressesIn(file) { return addressesOfCfg(readCfg(file)); }
+function withoutAddresses(j, drop) {
+  const out = { resource: {} };
+  for (const [t, m] of Object.entries((j && j.resource) || {})) for (const [n, v] of Object.entries(m)) if (!drop.includes(`${t}.${n}`)) (out.resource[t] = out.resource[t] || {})[n] = v;
+  return out;
 }
+function onlyAddresses(j, keep) { return withoutAddresses(j, addressesOfCfg(j).filter(a => !keep.includes(a))); }
+function writeCfgOrDelete(file, j) { if (addressesOfCfg(j).length) fs.writeFileSync(file, JSON.stringify(j, null, 2)); else { try { fs.unlinkSync(file); } catch (e) { } } }
+function depMeta(dir) { try { return JSON.parse(fs.readFileSync(path.join(dir, 'deployments.json'), 'utf8')); } catch (e) { return {}; } }
+function setDepMeta(dir, file, meta) { const m = depMeta(dir); if (meta) m[file] = meta; else delete m[file]; fs.writeFileSync(path.join(dir, 'deployments.json'), JSON.stringify(m, null, 2)); }
+
 async function stateList(dir, token) {
   if (!fs.existsSync(path.join(dir, 'terraform.tfstate'))) return [];
   const r = await run(['state', 'list'], dir, token, 60000);
   return r.code === 0 ? r.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
+}
+// Reads terraform.tfstate directly (no Terraform run, no key needed) for the States page.
+function readState(dir) {
+  const j = readCfg(path.join(dir, 'terraform.tfstate'));
+  const out = [];
+  for (const r of (j && j.resources) || []) {
+    if (r.mode !== 'managed') continue;
+    for (const inst of r.instances || []) {
+      const a = inst.attributes || {};
+      out.push({ address: `${r.type}.${r.name}${inst.index_key !== undefined ? `[${JSON.stringify(inst.index_key)}]` : ''}`, type: r.type, label: r.name, id: a.id != null ? String(a.id) : '', name: a.name != null ? String(a.name) : '', tainted: inst.status === 'tainted' });
+    }
+  }
+  return { resources: out, serial: j ? j.serial : null, updated: fs.existsSync(path.join(dir, 'terraform.tfstate')) ? fs.statSync(path.join(dir, 'terraform.tfstate')).mtime.toISOString() : null };
 }
 
 function pendingMeta(dir) { try { return JSON.parse(fs.readFileSync(path.join(dir, 'pending.json'), 'utf8')); } catch (e) { return null; } }
 function clearPlan(dir) { for (const f of ['pending.tfplan', 'pending.json']) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { } } }
 
 function summarize(planJson, expected) {
+  const exp = new Set(expected);
   const counts = { create: 0, update: 0, delete: 0, replace: 0, noop: 0 }, changes = [];
   for (const rc of planJson.resource_changes || []) {
     const a = rc.change.actions.join(',');
     const kind = a === 'create' ? 'create' : a === 'update' ? 'update' : a === 'delete' ? 'delete' : (a === 'delete,create' || a === 'create,delete') ? 'replace' : a === 'no-op' || a === 'read' ? 'noop' : a;
     if (counts[kind] !== undefined) counts[kind]++;
-    if (kind !== 'noop') changes.push({ address: rc.address, action: kind, expected: rc.address === expected });
+    if (kind !== 'noop') changes.push({ address: rc.address, action: kind, expected: exp.has(rc.address) });
   }
   return { counts, changes, unexpected: changes.filter(c => !c.expected) };
 }
@@ -147,37 +174,88 @@ async function planAndSummarize(dir, token, expected) {
   return { ok: true, output: plan.stdout, summary, ms: plan.ms };
 }
 
-function planCreate({ account, url, token, type, label, values }) {
+// Plan one or more new resources together. resources: [{ type, label, values }].
+// name: the deployment name (file dep_<name>.tf.json), or null for a single resource (res_<label>.tf.json).
+function planDeployment({ account, url, token, name, resources, meta }) {
   return withLock(account.id, async () => {
-    if (!LABEL_RE.test(label || '')) throw uerr('The Terraform name must start with a letter or underscore and use only letters, numbers, _ and -.');
+    if (!Array.isArray(resources) || !resources.length) throw uerr('Nothing to plan.');
+    if (resources.length > 2000) throw uerr('That is more than 2000 resources in one run. Split the CSV.');
     const dir = wsDir(account.id);
     if (pendingMeta(dir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
-    const address = `${type}.${label}`;
-    const existing = resFiles(dir).flatMap(f => addressesIn(path.join(dir, f)));
-    if (existing.includes(address)) throw uerr(`${address} already exists in this account's workspace. Pick another Terraform name.`);
+    const file = name ? `dep_${name}.tf.json` : `res_${resources[0].label}.tf.json`;
+    if (name && !LABEL_RE.test(name)) throw uerr('The run name must start with a letter or underscore and use only letters, numbers, _ and -.');
+    if (fs.existsSync(path.join(dir, file))) throw uerr(name ? `A deployment called ${name} already exists in this account. Pick another run name.` : `${resources[0].type}.${resources[0].label} already exists in this account's workspace. Pick another Terraform name.`);
+    const existing = new Set(cfgFiles(dir).flatMap(f => addressesIn(path.join(dir, f))));
+    const cfg = { resource: {} }, addresses = [];
+    for (const r of resources) {
+      if (!LABEL_RE.test(r.label || '')) throw uerr(`“${r.label}” isn't a valid Terraform name. Use letters, numbers, _ and -, starting with a letter or _.`);
+      if (!/^cato_[a-z0-9_]+$/.test(r.type || '')) throw uerr(`Unknown resource type ${r.type}.`);
+      const address = `${r.type}.${r.label}`;
+      if (existing.has(address) || addresses.includes(address)) throw uerr(`${address} is already used in this account. Pick another name.`);
+      (cfg.resource[r.type] = cfg.resource[r.type] || {})[r.label] = r.values || {};
+      addresses.push(address);
+    }
     writeProvider(dir, account, url);
-    fs.writeFileSync(path.join(dir, 'pending.tf.json'), JSON.stringify({ resource: { [type]: { [label]: values } } }, null, 2));
+    fs.writeFileSync(path.join(dir, 'pending.tf.json'), JSON.stringify(cfg, null, 2));
     const runId = crypto.randomBytes(6).toString('hex');
-    const r = await planAndSummarize(dir, token, address);
+    const r = await planAndSummarize(dir, token, addresses);
     if (!r.ok) { try { fs.unlinkSync(path.join(dir, 'pending.tf.json')); } catch (e) { } clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
-    fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({ runId, kind: 'create', address, file: `res_${label}.tf.json`, type, label, created: new Date().toISOString() }));
-    return { ok: true, runId, kind: 'create', address, output: r.output, summary: r.summary };
+    fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({ runId, kind: 'create', addresses, address: addresses.length === 1 ? addresses[0] : `${addresses.length} resources`, file, name: name || null, meta: meta || null, created: new Date().toISOString() }));
+    return { ok: true, runId, kind: 'create', addresses, address: addresses.length === 1 ? addresses[0] : `${addresses.length} resources`, file, output: r.output, summary: r.summary };
+  });
+}
+function planCreate({ account, url, token, type, label, values }) {
+  if (!LABEL_RE.test(label || '')) return Promise.reject(uerr('The Terraform name must start with a letter or underscore and use only letters, numbers, _ and -.'));
+  return planDeployment({ account, url, token, name: null, resources: [{ type, label, values }] });
+}
+
+// Plan removing one resource (address) or a whole deployment/file (file).
+function planDestroy({ account, url, token, address, file: wantFile }) {
+  return withLock(account.id, async () => {
+    const dir = wsDir(account.id);
+    if (pendingMeta(dir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
+    const file = wantFile ? cfgFiles(dir).find(x => x === wantFile) : cfgFiles(dir).find(x => addressesIn(path.join(dir, x)).includes(address));
+    if (!file) throw uerr(wantFile ? `${wantFile} isn't in this account's workspace.` : `${address} isn't managed by this console.`);
+    const fp = path.join(dir, file), cfg = readCfg(fp);
+    const targets = wantFile ? addressesOfCfg(cfg) : [address];
+    writeProvider(dir, account, url);
+    fs.copyFileSync(fp, fp + '.removing');
+    writeCfgOrDelete(fp, withoutAddresses(cfg, targets));
+    const runId = crypto.randomBytes(6).toString('hex');
+    const r = await planAndSummarize(dir, token, targets);
+    if (!r.ok) { fs.renameSync(fp + '.removing', fp); clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
+    const label = wantFile ? `deployment ${file.replace(/^(dep|res)_|\.tf\.json$/g, '')} (${targets.length} resource${targets.length === 1 ? '' : 's'})` : address;
+    fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({ runId, kind: 'destroy', addresses: targets, address: label, file, created: new Date().toISOString() }));
+    return { ok: true, runId, kind: 'destroy', addresses: targets, address: label, file, output: r.output, summary: r.summary };
   });
 }
 
-function planDestroy({ account, url, token, address }) {
+// The saved config of one resource, to edit it.
+function resourceConfig({ account, address }) {
+  const dir = wsDir(account.id);
+  const file = cfgFiles(dir).find(x => addressesIn(path.join(dir, x)).includes(address));
+  if (!file) throw uerr(`${address} isn't managed by this console.`);
+  const [type, ...rest] = address.split('.'), label = rest.join('.');
+  return { address, type, label, file, values: readCfg(path.join(dir, file)).resource[type][label] };
+}
+// Plan changing one resource's settings in place. Terraform decides whether that is an
+// update or a replace (destroy + create); the plan summary shows which.
+function planUpdate({ account, url, token, address, values }) {
   return withLock(account.id, async () => {
     const dir = wsDir(account.id);
     if (pendingMeta(dir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
-    const f = resFiles(dir).find(x => addressesIn(path.join(dir, x)).includes(address));
-    if (!f) throw uerr(`${address} isn't managed by this console.`);
+    const file = cfgFiles(dir).find(x => addressesIn(path.join(dir, x)).includes(address));
+    if (!file) throw uerr(`${address} isn't managed by this console.`);
+    const fp = path.join(dir, file), cfg = readCfg(fp), [type, ...rest] = address.split('.'), label = rest.join('.');
     writeProvider(dir, account, url);
-    fs.renameSync(path.join(dir, f), path.join(dir, f + '.removing'));
+    fs.copyFileSync(fp, fp + '.editing');
+    cfg.resource[type][label] = values || {};
+    fs.writeFileSync(fp, JSON.stringify(cfg, null, 2));
     const runId = crypto.randomBytes(6).toString('hex');
-    const r = await planAndSummarize(dir, token, address);
-    if (!r.ok) { fs.renameSync(path.join(dir, f + '.removing'), path.join(dir, f)); clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
-    fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({ runId, kind: 'destroy', address, file: f, created: new Date().toISOString() }));
-    return { ok: true, runId, kind: 'destroy', address, output: r.output, summary: r.summary };
+    const r = await planAndSummarize(dir, token, [address]);
+    if (!r.ok) { fs.renameSync(fp + '.editing', fp); clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
+    fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({ runId, kind: 'update', addresses: [address], address, file, created: new Date().toISOString() }));
+    return { ok: true, runId, kind: 'update', addresses: [address], address, file, output: r.output, summary: r.summary };
   });
 }
 
@@ -186,22 +264,35 @@ function apply({ account, token, runId }) {
     const dir = wsDir(account.id), meta = pendingMeta(dir);
     if (!meta || meta.runId !== runId) throw uerr('This plan is no longer current. Run the plan again.');
     const r = await run(['apply', '-input=false', '-no-color', 'pending.tfplan'], dir, token);
-    const inState = (await stateList(dir, token)).includes(meta.address);
-    if (meta.kind === 'create') {
-      if (inState) fs.renameSync(path.join(dir, 'pending.tf.json'), path.join(dir, meta.file));
-      else { try { fs.unlinkSync(path.join(dir, 'pending.tf.json')); } catch (e) { } }
+    const state = await stateList(dir, token);
+    const addrs = meta.addresses || [meta.address];
+    const inState = addrs.filter(a => state.includes(a));
+    const fp = path.join(dir, meta.file);
+    if (meta.kind === 'update') { try { fs.unlinkSync(fp + '.editing'); } catch (e) { } }
+    else if (meta.kind === 'create') {
+      // Keep whatever Terraform actually created, so it stays managed (and can be destroyed) here.
+      const pend = readCfg(path.join(dir, 'pending.tf.json'));
+      if (inState.length) { writeCfgOrDelete(fp, onlyAddresses(pend, inState)); if (meta.name) setDepMeta(dir, meta.file, { ...(meta.meta || {}), name: meta.name, created: new Date().toISOString() }); }
+      try { fs.unlinkSync(path.join(dir, 'pending.tf.json')); } catch (e) { }
     } else {
-      if (!inState) { try { fs.unlinkSync(path.join(dir, meta.file + '.removing')); } catch (e) { } }
-      else fs.renameSync(path.join(dir, meta.file + '.removing'), path.join(dir, meta.file));
+      // Anything Terraform could not destroy goes back into the config.
+      const backup = readCfg(fp + '.removing'), cur = readCfg(fp) || { resource: {} };
+      const keepBack = onlyAddresses(backup, inState);
+      for (const [t, m] of Object.entries(keepBack.resource)) for (const [n, v] of Object.entries(m)) (cur.resource[t] = cur.resource[t] || {})[n] = v;
+      writeCfgOrDelete(fp, cur);
+      try { fs.unlinkSync(fp + '.removing'); } catch (e) { }
+      if (!fs.existsSync(fp)) setDepMeta(dir, meta.file, null);
     }
     clearPlan(dir);
-    return { ok: r.code === 0, kind: meta.kind, address: meta.address, inState, output: r.stdout + (r.code !== 0 ? '\n' + r.stderr : '') };
+    const failed = meta.kind === 'create' ? addrs.filter(a => !inState.includes(a)) : meta.kind === 'update' ? (r.code === 0 ? [] : addrs) : inState;
+    return { ok: r.code === 0, kind: meta.kind, address: meta.address, addresses: addrs, inState: inState.length > 0, kept: inState, failed, output: r.stdout + (r.code !== 0 ? '\n' + r.stderr : '') };
   });
 }
 
 function discard({ account }) {
   const dir = wsDir(account.id), meta = pendingMeta(dir);
-  if (meta && meta.kind === 'destroy') { try { fs.renameSync(path.join(dir, meta.file + '.removing'), path.join(dir, meta.file)); } catch (e) { } }
+  if (meta && meta.kind === 'destroy') { const fp = path.join(dir, meta.file); try { fs.renameSync(fp + '.removing', fp); } catch (e) { } }
+  if (meta && meta.kind === 'update') { const fp = path.join(dir, meta.file); try { fs.renameSync(fp + '.editing', fp); } catch (e) { } }
   try { fs.unlinkSync(path.join(dir, 'pending.tf.json')); } catch (e) { }
   clearPlan(dir);
   return { ok: true };
@@ -209,9 +300,23 @@ function discard({ account }) {
 
 async function resources({ account, token }) {
   const dir = wsDir(account.id);
-  const managed = resFiles(dir).map(f => ({ file: f, addresses: addressesIn(path.join(dir, f)), config: (() => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { return null; } })() }));
+  const managed = cfgFiles(dir).map(f => ({ file: f, addresses: addressesIn(path.join(dir, f)) }));
   const state = token ? await stateList(dir, token) : [];
   return { managed, state, pending: pendingMeta(dir), folder: dir };
 }
 
-module.exports = { tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDestroy, apply, discard, resources, DEFAULT_PROVIDER_VERSION, LABEL_RE };
+// Everything in this account's Terraform state, grouped by the deployment/file that manages it.
+function stateView({ account }) {
+  const dir = wsDir(account.id), st = readState(dir), metas = depMeta(dir);
+  const byAddr = Object.fromEntries(st.resources.map(r => [r.address, r]));
+  const seen = new Set();
+  const groups = cfgFiles(dir).sort().map(f => {
+    const addrs = addressesIn(path.join(dir, f)), m = metas[f] || {};
+    const items = addrs.map(a => { seen.add(a); const r = byAddr[a]; return r ? { ...r, status: r.tainted ? 'tainted' : 'ok' } : { address: a, type: a.split('.')[0], label: a.split('.').slice(1).join('.'), id: '', name: '', status: 'not-in-state' }; });
+    return { file: f, kind: f.startsWith('dep_') ? 'deployment' : 'single', name: m.name || f.replace(/^(dep|res)_|\.tf\.json$/g, ''), template: m.templateName || null, rows: m.rows || null, created: m.created || null, resources: items };
+  });
+  const unmanaged = st.resources.filter(r => !seen.has(r.address)).map(r => ({ ...r, status: 'no-config' }));
+  return { groups, unmanaged, total: st.resources.length, updated: st.updated, pending: pendingMeta(dir), folder: dir };
+}
+
+module.exports = { tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDeployment, planDestroy, planUpdate, resourceConfig, apply, discard, resources, stateView, DEFAULT_PROVIDER_VERSION, LABEL_RE };
