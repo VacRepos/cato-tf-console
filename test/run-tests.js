@@ -1,0 +1,114 @@
+// End-to-end API tests against a stand-in Cato API and a stand-in Terraform.
+// Run: node test/run-tests.js
+const { spawn } = require('child_process');
+const fs = require('fs'), os = require('os'), path = require('path');
+const assert = require('assert');
+const mock = require('./mock-cato');
+
+const ROOT = path.join(__dirname, '..');
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'ctfc-test-'));
+const PORT = 18740, MOCK = 18741;
+let pass = 0, failN = 0;
+async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name); } catch (e) { failN++; console.log('  ✕', name, '\n     ', e.message); } }
+
+(async () => {
+  const m = await mock.start(MOCK);
+  fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ tfPath: path.join(__dirname, 'fake-terraform.js') }));
+  const app = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], { env: { ...process.env, CTFC_DATA_DIR: DATA, CTFC_PORT: String(PORT), CTFC_NO_BROWSER: '1', CTFC_API_OVERRIDE: `http://127.0.0.1:${MOCK}/api/v1/graphql2` }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = ''; app.stdout.on('data', d => log += d); app.stderr.on('data', d => log += d);
+  await new Promise(r => setTimeout(r, 900));
+  const base = `http://127.0.0.1:${PORT}`;
+  const html = await (await fetch(base + '/')).text();
+  const token = (html.match(/name="console-token" content="([a-f0-9]+)"/) || [])[1];
+  const api = async (method, p, body, extra) => { const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json', 'X-Console-Token': token, ...(extra || {}) }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, j: await r.json() }; };
+  console.log('\nCato TF Console API tests');
+
+  await t('serves the app with a session token', async () => assert.ok(token && token.length === 48));
+  await t('rejects API calls without the session token', async () => { const r = await fetch(base + '/api/state'); assert.strictEqual(r.status, 403); });
+  await t('rejects requests with a foreign Host header (DNS rebinding)', async () => {
+    const code = await new Promise(ok => { const rq = require('http').request({ host: '127.0.0.1', port: PORT, path: '/api/state', headers: { 'X-Console-Token': token, Host: 'evil.example:' + PORT } }, rs => { rs.resume(); ok(rs.statusCode); }); rq.end(); });
+    assert.strictEqual(code, 403);
+  });
+  await t('state starts empty with Terraform found', async () => { const { j } = await api('GET', '/api/state'); assert.strictEqual(j.accounts.length, 0); assert.ok(j.terraform.found, JSON.stringify(j.terraform)); assert.strictEqual(j.terraform.version, '1.6.6'); });
+  await t('adds a reseller and a lab account', async () => {
+    let r = await api('POST', '/api/accounts', { name: 'Partner Parent', id: '9000', env: 'PROD', region: 'Global' }); assert.strictEqual(r.status, 200, JSON.stringify(r.j));
+    r = await api('POST', '/api/accounts', { name: 'My Lab', id: '12345', env: 'PROD', region: 'US1', parent: '9000' }); assert.strictEqual(r.status, 200, JSON.stringify(r.j));
+    r = await api('POST', '/api/accounts', { name: 'Dup', id: '12345', env: 'LAB' }); assert.strictEqual(r.status, 409);
+    r = await api('POST', '/api/accounts', { name: 'Bad', id: 'abc' }); assert.strictEqual(r.status, 400);
+  });
+  let readKey, writeKey;
+  await t('stores keys encrypted and never returns the value', async () => {
+    let r = await api('POST', '/api/keys', { acct: '12345', label: 'lab-read', secret: 'LABREADKEY-0000000000-abcd', perm: 'View', exp: null, ip: 'Any' }); assert.strictEqual(r.status, 200); readKey = r.j;
+    r = await api('POST', '/api/keys', { acct: '12345', label: 'lab-write', secret: 'LABWRITEKEY-000000000-wxyz', perm: 'Edit', exp: '2027-06-30' }); writeKey = r.j;
+    assert.strictEqual(readKey.last4, 'abcd'); assert.ok(!('enc' in readKey) && !('secret' in readKey));
+    const st = (await api('GET', '/api/state')).j; assert.ok(!JSON.stringify(st).includes('LABREADKEY'));
+    const disk = fs.readFileSync(path.join(DATA, 'keys.json'), 'utf8'); assert.ok(!disk.includes('LABREADKEY') && !disk.includes('LABWRITEKEY'), 'plain key found on disk');
+    assert.strictEqual((await api('POST', '/api/keys', { acct: '12345', label: 'short', secret: 'abc' })).status, 400);
+  });
+  await t('key test confirms the key belongs to the account', async () => { const r = await api('POST', `/api/keys/${readKey.id}/test`, {}); assert.ok(r.j.ok, r.j.message); assert.match(r.j.message, /matches/); });
+  await t('key test catches a key from another account', async () => {
+    const k = (await api('POST', '/api/keys', { acct: '12345', label: 'wrong', secret: 'OTHERACCOUNTKEY-000000-zzzz', perm: 'View' })).j;
+    const r = await api('POST', `/api/keys/${k.id}/test`, {}); assert.strictEqual(r.j.ok, false); assert.match(r.j.message, /belongs to account 99999/);
+    await api('DELETE', '/api/keys/' + k.id);
+  });
+  await t('runs a read query and forces the selected account ID', async () => {
+    const r = await api('POST', '/api/read', { acct: '12345', key: readKey.id, op: 'query.entityLookup', variables: { type: 'site', accountID: '99999', search: 'Edge' } });
+    assert.ok(r.j.ok, JSON.stringify(r.j.errors)); assert.strictEqual(r.j.data.entityLookup.items.length, 2);
+    assert.strictEqual(m.calls[m.calls.length - 1].variables.accountID, '12345');
+  });
+  await t('accountSnapshot query carries the account ID (reseller safety fix)', async () => {
+    await api('POST', '/api/read', { acct: '12345', key: readKey.id, op: 'query.accountSnapshot', variables: {} });
+    const c = m.calls[m.calls.length - 1]; assert.match(c.query, /accountSnapshot \( accountID:\$accountID/); assert.strictEqual(c.variables.accountID, '12345');
+  });
+  await t('refuses anything that is not a catalog query', async () => {
+    assert.strictEqual((await api('POST', '/api/read', { acct: '12345', key: readKey.id, op: 'mutation.site.addSocketSite', variables: {} })).status, 400);
+    assert.ok(!m.calls.some(c => /^\s*mutation/.test(c.query || '')), 'a mutation reached the API');
+  });
+  await t('refuses a key that belongs to another account', async () => { await api('POST', '/api/accounts', { name: 'Other', id: '777', env: 'LAB' }); assert.strictEqual((await api('POST', '/api/read', { acct: '777', key: readKey.id, op: 'query.entityLookup', variables: { type: 'site' } })).status, 400); });
+  await t('write needs a write key', async () => { const r = await api('POST', '/api/tf/plan', { acct: '12345', key: readKey.id, type: 'cato_static_host', label: 'x', values: {} }); assert.strictEqual(r.status, 403); });
+  await t('loads the provider schema', async () => { const r = await api('POST', '/api/tf/schema'); assert.ok(r.j.ok, r.j.output); assert.strictEqual(r.j.resourceCount, 3); const s = (await api('GET', '/api/tf/schema')).j; assert.ok(s.resources.cato_socket_site); });
+  await t('plan reports Terraform validation errors and cleans up', async () => {
+    const r = await api('POST', '/api/tf/plan', { acct: '12345', key: writeKey.id, type: 'cato_socket_site', label: 'lab_branch', values: { name: 'LAB-Branch', site_type: 'BRANCH' } });
+    assert.strictEqual(r.j.ok, false); assert.match(r.j.output, /connection_type/);
+    assert.ok(!fs.existsSync(path.join(DATA, 'tf', '12345', 'pending.tf.json')));
+  });
+  let plan;
+  await t('plans a new socket site', async () => {
+    const r = await api('POST', '/api/tf/plan', { acct: '12345', key: writeKey.id, type: 'cato_socket_site', label: 'lab_branch', values: { name: 'LAB-Branch', site_type: 'BRANCH', connection_type: 'SOCKET_X1500', native_range: { native_network_range: '10.70.0.0/24', local_ip: '10.70.0.1' } } });
+    assert.ok(r.j.ok, r.j.output || r.j.error); plan = r.j; assert.strictEqual(plan.summary.counts.create, 1); assert.strictEqual(plan.summary.unexpected.length, 0);
+    const prov = JSON.parse(fs.readFileSync(path.join(DATA, 'tf', '12345', '_provider.tf.json'), 'utf8')); assert.strictEqual(prov.provider.cato.account_id, '12345'); assert.ok(!JSON.stringify(prov).includes('LABWRITEKEY'));
+  });
+  await t('a second plan is blocked while one is waiting', async () => { const r = await api('POST', '/api/tf/plan', { acct: '12345', key: writeKey.id, type: 'cato_static_host', label: 'h1', values: { site_id: '1', name: 'h', ip: '10.0.0.5' } }); assert.strictEqual(r.status, 400); assert.match(r.j.error, /already waiting/); });
+  await t('Production apply needs the typed account name', async () => { const r = await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: plan.runId, confirm: 'wrong' }); assert.strictEqual(r.status, 400); });
+  await t('applies the plan and deletes the saved plan file', async () => {
+    const r = await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: plan.runId, confirm: 'My Lab' }); assert.ok(r.j.ok, r.j.output);
+    const dir = path.join(DATA, 'tf', '12345'); assert.ok(fs.existsSync(path.join(dir, 'res_lab_branch.tf.json'))); assert.ok(!fs.existsSync(path.join(dir, 'pending.tfplan')), 'plan file left behind (holds the token)');
+  });
+  await t('lists managed resources with state', async () => { const r = await api('POST', '/api/tf/resources', { acct: '12345', key: writeKey.id }); assert.deepStrictEqual(r.j.managed[0].addresses, ['cato_socket_site.lab_branch']); assert.ok(r.j.state.includes('cato_socket_site.lab_branch')); });
+  await t('adding a second resource does not touch the first', async () => {
+    const r = await api('POST', '/api/tf/plan', { acct: '12345', key: writeKey.id, type: 'cato_static_host', label: 'printer', values: { site_id: '100000', name: 'printer', ip: '10.70.0.50', tags: ['lab'] } });
+    assert.ok(r.j.ok, r.j.output); assert.deepStrictEqual(r.j.summary.counts, { create: 1, update: 0, delete: 0, replace: 0, noop: 0 });
+    await api('POST', '/api/tf/discard', { acct: '12345' });
+    assert.ok(!fs.existsSync(path.join(DATA, 'tf', '12345', 'pending.tf.json')));
+  });
+  await t('duplicate Terraform names are refused', async () => { const r = await api('POST', '/api/tf/plan', { acct: '12345', key: writeKey.id, type: 'cato_socket_site', label: 'lab_branch', values: {} }); assert.match(r.j.error, /already exists/); });
+  await t('a failed apply keeps nothing it did not create', async () => {
+    const p = (await api('POST', '/api/tf/plan', { acct: '12345', key: writeKey.id, type: 'cato_socket_site', label: 'bad_site', values: { name: 'FAIL-ME', site_type: 'BRANCH', connection_type: 'SOCKET_X1500', native_range: { native_network_range: '10.71.0.0/24', local_ip: '10.71.0.1' } } })).j;
+    const r = await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' });
+    assert.strictEqual(r.j.ok, false); assert.match(r.j.output, /invalid location/); assert.ok(!fs.existsSync(path.join(DATA, 'tf', '12345', 'res_bad_site.tf.json')));
+  });
+  await t('destroys a managed resource', async () => {
+    const p = (await api('POST', '/api/tf/plan-destroy', { acct: '12345', key: writeKey.id, address: 'cato_socket_site.lab_branch' })).j;
+    assert.ok(p.ok, p.output); assert.strictEqual(p.summary.counts.delete, 1);
+    const r = await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' }); assert.ok(r.j.ok);
+    const res = (await api('POST', '/api/tf/resources', { acct: '12345', key: writeKey.id })).j; assert.strictEqual(res.managed.length, 0); assert.strictEqual(res.state.length, 0);
+  });
+  await t('history records reads, writes and key changes', async () => { const h = (await api('GET', '/api/history')).j; assert.ok(h.some(x => x.mode === 'write' && /Create cato_socket_site.lab_branch/.test(x.what))); assert.ok(h.some(x => x.mode === 'read')); assert.ok(h.some(x => /Key added/.test(x.what))); assert.ok(!JSON.stringify(h).includes('LABWRITEKEY')); });
+  await t('replacing a key value updates last 4', async () => { const r = await api('POST', `/api/keys/${readKey.id}/replace`, { secret: 'LABREADKEY-0000000000-abcd' }); assert.strictEqual(r.j.last4, 'abcd'); });
+  await t('cannot remove an account that still has a parent relationship', async () => { assert.strictEqual((await api('DELETE', '/api/accounts/9000')).status, 400); });
+
+  app.kill(); m.srv.close();
+  console.log(`\n${pass} passed, ${failN} failed\n`);
+  if (failN) { console.log(log); process.exit(1); }
+  fs.rmSync(DATA, { recursive: true, force: true });
+})();

@@ -1,0 +1,18 @@
+# Working on Cato TF Console
+
+Read docs/PROJECT.md first. It has the decisions, architecture and roadmap.
+
+## Rules for changes
+- **No runtime dependencies.** Node built-ins only on the server, and vanilla JS/CSS in `public/`, with no build step. Node 20+.
+- **Primary platform: Windows.** The user works in CMD across two PCs. Keep `.bat` and `.ps1` files in CRLF.
+- **Never let a key value leave the server.** Not in API responses, logs, history, files or plan files. Show only the last 4 characters.
+- **Read mode stays query-only.** Never send a mutation from `cato.js`. Always force the account ID to the selected account.
+- **Write mode goes through Terraform only.** Production applies require the typed account name, and the server enforces it too.
+- **UI:**
+  - green = Read, red = Write
+  - environment colors are amber, blue and purple, never red or green
+  - account and mode always visible in the top bar
+  - things must fit at 390, 768, 1100 and 1440 px widths
+  - plain-English labels and messages
+- **Before committing:** run `npm test` and check the screens at those widths.
+- **Commit messages:** short summary, then what changed and why.

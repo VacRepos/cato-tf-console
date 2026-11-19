@@ -1,0 +1,67 @@
+# Cato TF Console: project brief
+
+## What it is
+A local web console for Cato Networks:
+- **Read mode** queries the Cato GraphQL API.
+- **Write mode** changes the account through the Cato Terraform provider.
+
+It's meant for Cato employees and customers on their own work devices, so nobody has to set up the Terraform and catocli command-line tools by hand.
+
+## Decisions so far
+- **Single user.** One person per install. No user roles, approvers or shared keys.
+- **Local install.** Runs on the user's own computer at `127.0.0.1`, with no phone access. A Docker/server build can come later.
+- **Internal use only, with Terraform.** Terraform 1.6.6 is downloaded into `bin` and checked against HashiCorp's checksums. Terraform's BUSL license allows internal use.
+- **Local state.** One engineer per account, with Terraform state kept locally. A second engineer brings an account in by importing it (planned for 0.3).
+- **Colors: green = Read, red = Write.** The account, environment and mode are always shown in the top bar.
+- **Environment colors stay off red and green:** Production = amber, Staging = blue, Lab = purple.
+- **Keys:**
+  - Encrypted at rest (DPAPI on Windows, Keychain on macOS) and never readable after they're entered. Only the last 4 characters are shown.
+  - Can be set to never expire.
+  - Color-coded by permission: View = read-only (green), Edit = write (red).
+- **Read is query-only.** The server only runs queries from the catalog, and always forces the account ID to the account you picked.
+- **Write forms come from the real provider schema** (`terraform providers schema -json`), so field names always match the installed provider.
+- **Accounts are grouped by reseller.** A parent (reseller) account sits above its customer accounts.
+- **UI rules:** things must always fit (nothing runs off the screen or overlaps), and wording is plain English.
+
+## Architecture
+```
+public/        browser app (vanilla JS + CSS, no build step)
+server/
+  index.js     HTTP server on 127.0.0.1, routes, Host-header + session-token checks
+  store.js     JSON files in %LOCALAPPDATA%\CatoTFConsole (or ~/.cato-tf-console)
+  secrets.js   AES-256-GCM key encryption, master key protected by DPAPI / Keychain
+  cato.js      GraphQL client, catalog-only queries, key test (accountSnapshot.id)
+  tf.js        Terraform runner: one workspace per account, res_<name>.tf.json per resource
+catalog/read.json   163 queries generated from catocli 3.3.0 (PyPI)
+test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm test)
+```
+- **Write flow:** write `pending.tf.json` → `terraform plan -out` → show the plan and flag any change you didn't ask for → apply → keep the resource as `res_<name>.tf.json`.
+- **Plan files are deleted after apply or discard, and on startup,** because they hold variable values, including the key.
+
+## Roadmap
+- **0.1.0 (done):**
+  - accounts and keys, Test key
+  - Read mode: all queries, CSV batch, results table/JSON/request, downloads
+  - Write mode: schema-driven forms, plan/apply/destroy
+  - history and the Setup page
+- **0.2:**
+  - Templates for Read and Write: multi-step, fixed vs. asked values, saved
+  - CSV for Write and for templates, with Generate CSV
+  - write steps that reference earlier ones ("new site from step 1")
+- **0.3:**
+  - import existing accounts using catocli export/import, bundled with an embedded Python
+  - "plan shows no changes" check after an import
+- **0.4:**
+  - signed Windows installer, auto-update of the catalog and provider
+- **Later:**
+  - optional Docker image for a shared server install
+  - phone access through Cato ZTNA
+
+## Testing
+1. `npm test`: stand-ins only, no network needed. Run it before every commit.
+2. Lab account, read: run the common queries with the View key.
+3. Lab account, write: create a site → check it in the CMA → destroy it from "Managed here".
+4. Before touching a production account: read-only key first, then write.
+
+## Prerequisites on a user's machine
+Node.js 20+. Run `setup.bat` once (it downloads Terraform), then `start.bat`.

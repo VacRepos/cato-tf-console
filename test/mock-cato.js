@@ -1,0 +1,24 @@
+// Stand-in for the Cato GraphQL API used by the test suite.
+const http = require('http');
+const KEYS = { 'LABREADKEY-0000000000-abcd': { acct: '12345', perm: 'View' }, 'LABWRITEKEY-000000000-wxyz': { acct: '12345', perm: 'Edit' }, 'OTHERACCOUNTKEY-000000-zzzz': { acct: '99999', perm: 'View' } };
+function start(port) {
+  const calls = [];
+  const srv = http.createServer((req, res) => {
+    let b = ''; req.on('data', c => b += c); req.on('end', () => {
+      const body = JSON.parse(b || '{}'), key = KEYS[req.headers['x-api-key']];
+      calls.push({ key: req.headers['x-api-key'], op: body.operationName, variables: body.variables, query: body.query });
+      const send = (code, j) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j)); };
+      if (!key) return send(401, { errors: [{ message: 'Unauthorized: invalid API key' }] });
+      if (/^\s*mutation/.test(body.query || '')) return send(400, { errors: [{ message: 'mutation not allowed in test' }] });
+      if (body.operationName === 'ctfcKeyTest') return send(200, { data: { accountSnapshot: { id: key.acct } } });
+      if (body.operationName === 'entityLookup') {
+        if ((body.variables || {}).accountID !== key.acct) return send(200, { errors: [{ message: 'permission denied for account ' + body.variables.accountID }], data: null });
+        const items = ['LAB-Core', 'LAB-Edge-01', 'LAB-Edge-02'].filter(n => !body.variables.search || n.includes(body.variables.search)).map((n, i) => ({ entity: { id: String(1000 + i), name: n, type: body.variables.type }, description: 'Lab site ' + i }));
+        return send(200, { data: { entityLookup: { items, total: items.length } } });
+      }
+      return send(200, { data: { [body.operationName || 'x']: { ok: true } } });
+    });
+  });
+  return new Promise(r => srv.listen(port, '127.0.0.1', () => r({ srv, calls })));
+}
+module.exports = { start, KEYS };

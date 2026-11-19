@@ -1,0 +1,224 @@
+'use strict';
+// Cato TF Console - local server. Listens on 127.0.0.1 only. No external dependencies.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { exec } = require('child_process');
+const store = require('./store');
+const secrets = require('./secrets');
+const cato = require('./cato');
+const tf = require('./tf');
+
+const PORT = Number(process.env.CTFC_PORT || 8740);
+const HOST = '127.0.0.1';
+const PUBLIC = path.join(__dirname, '..', 'public');
+const SESSION = crypto.randomBytes(24).toString('hex');
+const VERSION = '0.1.0';
+const TODAY = () => new Date().toISOString().slice(0, 10);
+
+// ---------- data ----------
+const db = {
+  accounts: () => store.readJSON('accounts.json', []),
+  saveAccounts: v => store.writeJSON('accounts.json', v),
+  keys: () => store.readJSON('keys.json', []),
+  saveKeys: v => store.writeJSON('keys.json', v)
+};
+const publicKey = k => ({ id: k.id, acct: k.acct, label: k.label, perm: k.perm, exp: k.exp || null, ip: k.ip || '', created: k.created, last4: k.last4, lastUsed: k.lastUsed || null, lastTest: k.lastTest || null });
+function keyStatus(k) { if (!k.exp) return 'ok'; return k.exp < TODAY() ? 'expired' : 'ok'; }
+function touchKey(id, patch) { const ks = db.keys(); const k = ks.find(x => x.id === id); if (k) { Object.assign(k, patch); db.saveKeys(ks); } }
+function resolve(acctId, keyId, needWrite) {
+  const a = db.accounts().find(x => x.id === String(acctId));
+  if (!a) throw httpErr(404, 'That account is not saved.');
+  const k = db.keys().find(x => x.id === keyId);
+  if (!k) throw httpErr(404, 'That key is not saved.');
+  if (k.acct !== a.id && k.acct !== a.parent) throw httpErr(400, `Key "${k.label}" belongs to another account. Pick a key saved for ${a.name}.`);
+  if (keyStatus(k) === 'expired') throw httpErr(400, `Key "${k.label}" expired on ${k.exp}. Replace it under Accounts & keys.`);
+  if (needWrite && k.perm !== 'Edit') throw httpErr(403, `Key "${k.label}" is read-only. Writing needs a write (Edit) key.`);
+  let token;
+  try { token = secrets.decrypt(k.enc); } catch (e) { throw httpErr(500, 'This key could not be decrypted on this computer. Replace it under Accounts & keys.'); }
+  return { account: a, key: k, token, url: cato.endpointFor(a) };
+}
+function httpErr(status, message) { const e = new Error(message); e.status = status; return e; }
+
+// ---------- routes ----------
+const routes = [];
+const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
+
+route('GET', '/api/state', () => ({
+  version: VERSION, dataDir: store.DATA_DIR, secretStore: secrets.method(),
+  accounts: db.accounts(), keys: db.keys().map(publicKey),
+  settings: { providerVersion: tf.DEFAULT_PROVIDER_VERSION, ...store.readJSON('settings.json', {}) },
+  terraform: tf.tfVersion(), schema: tf.schemaSummary(), regions: cato.REGIONS, catalogSource: cato.CATALOG.source
+}));
+
+route('POST', '/api/accounts', b => {
+  const id = String(b.id || '').trim(), name = String(b.name || '').trim();
+  if (!name) throw httpErr(400, 'Give the account a name.');
+  if (!/^\d{1,10}$/.test(id)) throw httpErr(400, 'The account ID is the number from the CMA address bar.');
+  const list = db.accounts();
+  const existing = list.find(a => a.id === id);
+  if (existing && !b.update) throw httpErr(409, `Account ${id} is already saved as ${existing.name}.`);
+  if (b.parent && !list.find(a => a.id === String(b.parent))) throw httpErr(400, 'The parent account must be saved first.');
+  const env = ['PROD', 'STAGING', 'LAB'].includes(b.env) ? b.env : 'LAB';
+  const region = b.baseUrl ? 'Custom' : (cato.REGIONS[b.region] ? b.region : 'Global');
+  if (b.baseUrl && !/^https:\/\/[\w.-]+(:\d+)?\/.*$/.test(b.baseUrl)) throw httpErr(400, 'A custom API URL must start with https://');
+  const rec = { id, name, env, region, baseUrl: b.baseUrl || '', parent: b.parent ? String(b.parent) : null, created: existing ? existing.created : TODAY() };
+  db.saveAccounts(existing ? list.map(a => a.id === id ? rec : a) : [...list, rec]);
+  return rec;
+});
+route('DELETE', '/api/accounts/:id', (b, p) => {
+  const id = p.id, list = db.accounts();
+  if (list.some(a => a.parent === id)) throw httpErr(400, 'Remove or move the customer accounts under it first.');
+  const ws = store.file(path.join('tf', id));
+  if (fs.existsSync(path.join(ws, 'terraform.tfstate'))) {
+    try { const st = JSON.parse(fs.readFileSync(path.join(ws, 'terraform.tfstate'), 'utf8')); if ((st.resources || []).length) throw httpErr(400, 'This account still has resources managed by Terraform here. Destroy them first, or keep the account.'); } catch (e) { if (e.status) throw e; }
+  }
+  db.saveAccounts(list.filter(a => a.id !== id));
+  db.saveKeys(db.keys().filter(k => k.acct !== id));
+  return { ok: true };
+});
+
+route('POST', '/api/keys', b => {
+  const a = db.accounts().find(x => x.id === String(b.acct));
+  if (!a) throw httpErr(400, 'Save the account first.');
+  const label = String(b.label || '').trim(), secret = String(b.secret || '').trim();
+  if (!label) throw httpErr(400, 'Name the key so you can tell keys apart.');
+  if (secret.length < 16) throw httpErr(400, 'Paste the full key value from the CMA.');
+  if (b.exp && !/^\d{4}-\d{2}-\d{2}$/.test(b.exp)) throw httpErr(400, 'Expiry must be a date, or choose Never.');
+  const k = { id: 'k_' + crypto.randomBytes(6).toString('hex'), acct: a.id, label, perm: b.perm === 'Edit' ? 'Edit' : 'View', exp: b.exp || null, ip: String(b.ip || '').trim(), created: TODAY(), last4: secret.slice(-4), enc: secrets.encrypt(secret) };
+  db.saveKeys([...db.keys(), k]);
+  store.appendHistory({ acct: a.id, mode: 'admin', what: `Key added: ${label} (${k.perm === 'Edit' ? 'write' : 'read-only'}, …${k.last4})`, ok: true });
+  return publicKey(k);
+});
+route('POST', '/api/keys/:id/replace', (b, p) => {
+  const secret = String(b.secret || '').trim();
+  if (secret.length < 16) throw httpErr(400, 'Paste the full key value from the CMA.');
+  const ks = db.keys(), k = ks.find(x => x.id === p.id); if (!k) throw httpErr(404, 'Key not found.');
+  k.enc = secrets.encrypt(secret); k.last4 = secret.slice(-4); k.lastTest = null;
+  if (b.exp !== undefined) k.exp = b.exp || null;
+  db.saveKeys(ks);
+  store.appendHistory({ acct: k.acct, mode: 'admin', what: `Key replaced: ${k.label} (now …${k.last4})`, ok: true });
+  return publicKey(k);
+});
+route('DELETE', '/api/keys/:id', (b, p) => {
+  const ks = db.keys(), k = ks.find(x => x.id === p.id); if (!k) throw httpErr(404, 'Key not found.');
+  db.saveKeys(ks.filter(x => x.id !== p.id));
+  store.appendHistory({ acct: k.acct, mode: 'admin', what: `Key removed: ${k.label} (…${k.last4})`, ok: true });
+  return { ok: true };
+});
+route('POST', '/api/keys/:id/test', async (b, p) => {
+  const k = db.keys().find(x => x.id === p.id); if (!k) throw httpErr(404, 'Key not found.');
+  const a = db.accounts().find(x => x.id === String(b.acct || k.acct));
+  const token = secrets.decrypt(k.enc);
+  const r = await cato.testKey(a, token, a.parent);
+  touchKey(k.id, { lastTest: { at: new Date().toISOString(), ok: r.ok, message: r.message }, ...(r.ok ? { lastUsed: new Date().toISOString() } : {}) });
+  return r;
+});
+
+route('POST', '/api/read', async b => {
+  const ctx = resolve(b.acct, b.key, false);
+  const r = await cato.runQuery(b.op, b.variables, ctx.account, ctx.token);
+  touchKey(ctx.key.id, { lastUsed: new Date().toISOString() });
+  if (!b.quiet) store.appendHistory({ acct: ctx.account.id, mode: 'read', what: b.title || b.op, result: r.ok ? `OK · ${r.ms} ms` : 'Failed: ' + ((r.errors || [])[0] || {}).message, ok: r.ok });
+  return r;
+});
+
+route('POST', '/api/tf/schema', async () => {
+  const r = await tf.fetchSchema();
+  store.appendHistory({ mode: 'admin', what: 'Fetched Cato provider schema', result: r.ok ? `${r.resourceCount} resources, provider ${r.providerVersion}` : `Failed at ${r.step}`, ok: r.ok });
+  return r;
+});
+route('GET', '/api/tf/schema', () => store.readJSON('provider-schema.json', null));
+route('POST', '/api/tf/plan', async b => {
+  const ctx = resolve(b.acct, b.key, true);
+  const r = await tf.planCreate({ account: ctx.account, url: ctx.url, token: ctx.token, type: b.type, label: b.label, values: b.values || {} });
+  if (!r.ok) store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan ${b.type}.${b.label}`, result: `Failed at ${r.step}`, ok: false });
+  return r;
+});
+route('POST', '/api/tf/plan-destroy', async b => {
+  const ctx = resolve(b.acct, b.key, true);
+  return tf.planDestroy({ account: ctx.account, url: ctx.url, token: ctx.token, address: b.address });
+});
+route('POST', '/api/tf/apply', async b => {
+  const ctx = resolve(b.acct, b.key, true);
+  if (ctx.account.env === 'PROD' && String(b.confirm || '').trim() !== ctx.account.name) throw httpErr(400, `Type the account name "${ctx.account.name}" to apply to Production.`);
+  const r = await tf.apply({ account: ctx.account, token: ctx.token, runId: b.runId });
+  touchKey(ctx.key.id, { lastUsed: new Date().toISOString() });
+  store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `${r.kind === 'destroy' ? 'Destroy' : 'Create'} ${r.address}`, result: r.ok ? 'Applied' : 'Apply failed', ok: r.ok });
+  return r;
+});
+route('POST', '/api/tf/discard', b => { const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.'); return tf.discard({ account: a }); });
+route('POST', '/api/tf/resources', async b => {
+  const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.');
+  let token = null; try { if (b.key) token = resolve(b.acct, b.key, false).token; } catch (e) { }
+  return tf.resources({ account: a, token });
+});
+
+route('POST', '/api/settings', b => {
+  const s = store.readJSON('settings.json', {});
+  if (b.tfPath !== undefined) { if (b.tfPath && !fs.existsSync(b.tfPath)) throw httpErr(400, 'No file at that path.'); s.tfPath = b.tfPath; }
+  if (b.providerVersion !== undefined) s.providerVersion = String(b.providerVersion).trim() || undefined;
+  store.writeJSON('settings.json', s);
+  return { ok: true, settings: s, terraform: tf.tfVersion() };
+});
+route('GET', '/api/history', () => store.readHistory(500));
+route('GET', '/api/public-ip', async () => {
+  try { const r = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) }); return await r.json(); }
+  catch (e) { return { ip: null, error: e.message }; }
+});
+
+// ---------- http plumbing ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+function send(res, status, body, type) {
+  res.writeHead(status, { 'Content-Type': type || 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+function readBody(req) {
+  return new Promise((ok, bad) => { let d = ''; req.on('data', c => { d += c; if (d.length > 5e6) { bad(httpErr(413, 'Request too large')); req.destroy(); } }); req.on('end', () => { try { ok(d ? JSON.parse(d) : {}); } catch (e) { bad(httpErr(400, 'Bad JSON')); } }); });
+}
+const server = http.createServer(async (req, res) => {
+  // Only this computer, only this app: block DNS-rebinding and other websites.
+  const host = String(req.headers.host || '');
+  if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) return send(res, 403, { error: 'Forbidden host' });
+  const url = new URL(req.url, `http://${host}`);
+  if (url.pathname.startsWith('/api/')) {
+    if (req.headers['x-console-token'] !== SESSION) return send(res, 403, { error: 'Missing session token. Reload the page.' });
+    const r = routes.find(x => x.method === req.method && x.re.test(url.pathname));
+    if (!r) return send(res, 404, { error: 'Not found' });
+    try {
+      const body = req.method === 'GET' ? {} : await readBody(req);
+      const out = await r.fn(body, url.pathname.match(r.re).groups || {}, url);
+      return send(res, 200, out);
+    } catch (e) {
+      if (!e.status) console.error(e);
+      return send(res, e.status || 500, { error: e.message || 'Server error' });
+    }
+  }
+  if (url.pathname === '/catalog/read.json') return send(res, 200, fs.readFileSync(path.join(__dirname, '..', 'catalog', 'read.json')), MIME['.json']);
+  let p = url.pathname === '/' ? '/index.html' : url.pathname;
+  const fp = path.normalize(path.join(PUBLIC, p));
+  if (!fp.startsWith(PUBLIC) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) return send(res, 404, 'Not found', 'text/plain');
+  let body = fs.readFileSync(fp);
+  if (p === '/index.html') body = body.toString('utf8').replace('__SESSION__', SESSION);
+  send(res, 200, body, MIME[path.extname(fp)] || 'application/octet-stream');
+});
+
+// Plans saved before a restart hold variable values, so they are discarded on startup.
+function cleanupStalePlans() {
+  const root = store.file('tf');
+  if (!fs.existsSync(root)) return;
+  for (const id of fs.readdirSync(root)) { if (id.startsWith('_')) continue; try { tf.discard({ account: { id } }); } catch (e) { } }
+}
+
+if (require.main === module) {
+  try { secrets.loadMaster(); } catch (e) { console.error('Could not open the key store:', e.message); process.exit(1); }
+  cleanupStalePlans();
+  server.listen(PORT, HOST, () => {
+    const u = `http://127.0.0.1:${PORT}/`;
+    console.log(`\n  Cato TF Console ${VERSION}\n  Open: ${u}\n  Data: ${store.DATA_DIR}\n  Keys: encrypted (${secrets.method()})\n  Terraform: ${(t => t.found ? t.version + ' at ' + t.path : 'not found - run setup.bat')(tf.tfVersion())}\n  Press Ctrl+C to stop.\n`);
+    if (!process.env.CTFC_NO_BROWSER) { const cmd = process.platform === 'win32' ? `start "" "${u}"` : process.platform === 'darwin' ? `open "${u}"` : `xdg-open "${u}"`; exec(cmd, () => { }); }
+  });
+  server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Is the console already running? Set CTFC_PORT to use another port.` : e.message); process.exit(1); });
+}
+module.exports = { server, SESSION, PORT };

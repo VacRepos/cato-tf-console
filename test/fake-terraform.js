@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// Stand-in for terraform used by the test suite. Mimics init/plan/show/apply/state/schema.
+const fs = require('fs'), path = require('path');
+const args = process.argv.slice(2), cwd = process.cwd();
+const out = s => process.stdout.write(s + '\n'), fail = s => { process.stderr.write(s + '\n'); process.exit(1); };
+const SCHEMA = { format_version: '1.0', provider_schemas: { 'registry.terraform.io/catonetworks/cato': {
+  provider: { block: { attributes: { baseurl: { type: 'string', optional: true }, token: { type: 'string', optional: true, sensitive: true }, account_id: { type: 'string', optional: true } } } },
+  resource_schemas: {
+    cato_socket_site: { block: { attributes: { id: { type: 'string', computed: true }, name: { type: 'string', required: true, description: 'Site name' }, site_type: { type: 'string', required: true }, connection_type: { type: 'string', required: true }, description: { type: 'string', optional: true } },
+      block_types: { native_range: { nesting_mode: 'single', min_items: 1, max_items: 1, block: { attributes: { native_network_range: { type: 'string', required: true }, local_ip: { type: 'string', required: true } } } }, site_location: { nesting_mode: 'single', block: { attributes: { country_code: { type: 'string', required: true }, city: { type: 'string', optional: true } } } } } } },
+    cato_if_rule: { block: { attributes: { id: { type: 'string', computed: true }, at: { nested_type: { nesting_mode: 'single', attributes: { position: { type: 'string', required: true }, ref: { type: 'string', optional: true } } }, required: true }, rule: { nested_type: { nesting_mode: 'single', attributes: { name: { type: 'string', required: true }, enabled: { type: 'bool', required: true }, action: { type: 'string', required: true } } }, required: true } } } },
+    cato_static_host: { block: { attributes: { id: { type: 'string', computed: true }, site_id: { type: 'string', required: true }, name: { type: 'string', required: true }, ip: { type: 'string', required: true }, mac_address: { type: 'string', optional: true }, tags: { type: ['set', 'string'], optional: true } } } }
+  }, data_source_schemas: { cato_siteLocation: {} } } } };
+function config() {
+  const res = {}; let prov = null;
+  for (const f of fs.readdirSync(cwd).filter(f => f.endsWith('.tf.json'))) {
+    const j = JSON.parse(fs.readFileSync(path.join(cwd, f), 'utf8'));
+    if (j.provider) prov = j.provider.cato;
+    for (const [t, m] of Object.entries(j.resource || {})) for (const [n, v] of Object.entries(m)) res[`${t}.${n}`] = { type: t, values: v };
+  }
+  return { res, prov };
+}
+const statePath = path.join(cwd, 'terraform.tfstate');
+const state = () => fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : { resources: [] };
+const cmd = args[0];
+if (cmd === 'version') { out(JSON.stringify({ terraform_version: '1.6.6', provider_selections: fs.existsSync(path.join(cwd, '.terraform')) ? { 'registry.terraform.io/catonetworks/cato': '0.0.92' } : {} })); process.exit(0); }
+if (cmd === 'init') { fs.mkdirSync(path.join(cwd, '.terraform'), { recursive: true }); fs.writeFileSync(path.join(cwd, '.terraform.lock.hcl'), '# lock'); out('Terraform has been successfully initialized!'); process.exit(0); }
+if (cmd === 'providers') { out(JSON.stringify(SCHEMA)); process.exit(0); }
+if (cmd === 'plan') {
+  if (!process.env.TF_VAR_cato_token) fail('Error: No value for required variable cato_token');
+  const { res, prov } = config();
+  if (!prov || prov.token !== '${var.cato_token}' || !prov.account_id || !prov.baseurl) fail('Error: provider block is incomplete');
+  const sch = SCHEMA.provider_schemas['registry.terraform.io/catonetworks/cato'].resource_schemas;
+  for (const [addr, r] of Object.entries(res)) {
+    const b = sch[r.type]; if (!b) fail(`Error: Invalid resource type "${r.type}"`);
+    for (const [k, a] of Object.entries(b.block.attributes)) if (a.required && r.values[k] === undefined) fail(`Error: Missing required argument\n  on pending.tf.json: The argument "${k}" is required, but no definition was found. (${addr})`);
+    for (const [k, bt] of Object.entries(b.block.block_types || {})) if (bt.min_items > 0 && r.values[k] === undefined) fail(`Error: Insufficient ${k} blocks (${addr})`);
+  }
+  const have = new Set(state().resources.map(r => r.address));
+  const changes = [];
+  for (const a of Object.keys(res)) if (!have.has(a)) changes.push({ address: a, actions: ['create'], values: res[a].values });
+  for (const a of have) if (!res[a]) changes.push({ address: a, actions: ['delete'] });
+  const outFile = (args.find(x => x.startsWith('-out=')) || '').slice(5);
+  fs.writeFileSync(path.join(cwd, outFile), JSON.stringify({ changes, variables: { cato_token: process.env.TF_VAR_cato_token } }));
+  out('Terraform will perform the following actions:\n');
+  for (const c of changes) { if (c.actions[0] === 'create') out(`  # ${c.address} will be created\n  + resource "${c.address.split('.')[0]}" "${c.address.split('.')[1]}" {\n      + id = (known after apply)\n${Object.entries(c.values).map(([k, v]) => `      + ${k} = ${JSON.stringify(v)}`).join('\n')}\n    }\n`); else out(`  # ${c.address} will be destroyed\n  - resource "${c.address.split('.')[0]}" "${c.address.split('.')[1]}" {}\n`); }
+  out(`Plan: ${changes.filter(c => c.actions[0] === 'create').length} to add, 0 to change, ${changes.filter(c => c.actions[0] === 'delete').length} to destroy.`);
+  process.exit(0);
+}
+if (cmd === 'show') { const p = JSON.parse(fs.readFileSync(path.join(cwd, args[args.length - 1]), 'utf8')); out(JSON.stringify({ resource_changes: p.changes.map(c => ({ address: c.address, change: { actions: c.actions } })) })); process.exit(0); }
+if (cmd === 'apply') {
+  if (!process.env.TF_VAR_cato_token) fail('Error: No value for required variable cato_token');
+  const p = JSON.parse(fs.readFileSync(path.join(cwd, args[args.length - 1]), 'utf8'));
+  const st = state();
+  for (const c of p.changes) { if (c.actions[0] === 'create') { if (c.values.name === 'FAIL-ME') fail('Error: creating site: API error: invalid location'); st.resources.push({ address: c.address, id: String(100000 + st.resources.length) }); } else st.resources = st.resources.filter(r => r.address !== c.address); }
+  fs.writeFileSync(statePath, JSON.stringify(st));
+  out(`Apply complete! Resources: ${p.changes.filter(c => c.actions[0] === 'create').length} added, 0 changed, ${p.changes.filter(c => c.actions[0] === 'delete').length} destroyed.`);
+  process.exit(0);
+}
+if (cmd === 'state' && args[1] === 'list') { out(state().resources.map(r => r.address).join('\n')); process.exit(0); }
+fail('fake terraform: unsupported command ' + args.join(' '));

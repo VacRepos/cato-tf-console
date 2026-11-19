@@ -1,0 +1,102 @@
+# Cato TF Console 0.1.0
+
+A local web console for Cato Networks:
+- **Read mode:** runs any of the 163 queries in the Cato GraphQL API, straight from your computer.
+- **Write mode:** creates and destroys Cato resources with Terraform, with a plan you approve first.
+
+It runs only on your computer (`127.0.0.1`). There is no cloud service, and nothing to `npm install`.
+
+## Quick start (Windows)
+
+1. Install **Node.js 20 or newer** from https://nodejs.org (the LTS version is fine).
+2. Unzip this folder somewhere you keep tools, for example `C:\Tools\cato-tf-console`.
+3. Double-click **`setup.bat`** once. It downloads Terraform 1.6.6 into the console's own `bin` folder and checks it against HashiCorp's published checksum. Read mode works without this step.
+4. Double-click **`start.bat`**. Your browser opens `http://127.0.0.1:8740`.
+5. Add your lab account and its keys, then press **Test key**.
+
+To stop the console, close the `start.bat` window (or press Ctrl+C in it).
+
+macOS / Linux: run `./setup.sh` once, then `./start.sh`.
+
+## First run with a lab account
+
+1. **Account ID.** It's the number in the CMA address bar: `https://…/#/account/12345/…`.
+2. **Keys.** In the CMA, go to Administration → API Management → API Keys → New. Make two keys:
+   - a **View** key, for Read mode
+   - an **Edit** key, for Write mode
+
+   If you set an IP allowlist on a key, use the address shown under **Setup → Check my public IP**. With the Cato client connected, that's your Cato egress IP.
+3. **Add them in the console.** Go to Accounts & keys → Add account, then add both keys. **Save and test** confirms with Cato that each key belongs to that account.
+4. **Try Read.** On the **Run** page, pick **Entity Lookup**, set Type to `site`, then press **Run query**.
+5. **Try Write.** Switch the top bar to **Write**. The first time, press **Load provider schema**: the console downloads the Cato provider and builds every form from it. Pick a resource, fill in the required fields, press **Run plan**, read the plan, then press **Approve and apply**.
+
+   Use **Managed here → Destroy…** to clean up anything you created.
+
+## What's in 0.1.0
+
+- **Accounts and keys.**
+  - Reseller and customer grouping, color-coded keys (green = read-only, red = write), keys that never expire, and Test key.
+  - Key values are encrypted on save and can't be read back.
+- **Read mode.**
+  - All 163 queries from the Cato schema (catocli 3.3.0), with forms generated from the schema.
+  - The account ID is always forced to the account you picked.
+  - A CSV option that runs one query per row, with Generate CSV.
+  - Results as a table, raw JSON, and the exact request. Download as CSV or JSON.
+- **Write mode.**
+  - Every resource in the Cato Terraform provider, with forms generated from the provider's own schema.
+  - Plan, approve, apply, destroy.
+  - A warning if a plan changes anything you didn't ask for.
+  - Production accounts need the account name typed before an apply.
+- **History** of every query, change and key update.
+
+### Not in this version yet
+
+- Templates, and the CSV option for Write mode (both are in the mockups).
+- Importing resources that already exist in an account (brownfield). Write mode only manages what you create here.
+- Signed installers.
+
+## How your keys are protected
+
+- **The browser never sees a key after you save it.** The server only returns the key's name and last 4 characters.
+- **Encrypted at rest.** Keys are encrypted with AES-256-GCM. The master key is protected by:
+  - **Windows:** DPAPI, tied to your Windows login (through Windows PowerShell)
+  - **macOS:** the login Keychain
+  - **Linux:** a 0600 file in the data folder
+- **Only unlocked while in use.** A key is decrypted in memory only for one API call or Terraform run, and is passed to Terraform as an environment variable.
+- **No key left in plan files.** Terraform writes variable values into saved plan files, so plans are deleted after apply or discard, and on every startup.
+- **Locked to this computer and this tab.** The server listens on 127.0.0.1 only. It rejects requests from other websites (it checks the Host header and requires a per-session token).
+
+## Where data lives
+
+- Windows: `%LOCALAPPDATA%\CatoTFConsole`
+- macOS / Linux: `~/.cato-tf-console`
+
+That folder holds your accounts, encrypted keys, history, and each account's Terraform workspace and **state** (`tf\<accountId>\terraform.tfstate`). Back it up. If you lose the state, Terraform no longer knows what it created.
+
+To use a different folder, set the `CTFC_DATA_DIR` environment variable before starting.
+
+## Settings (environment variables)
+
+| Variable | What it does |
+|---|---|
+| `CTFC_PORT` | Port to use instead of 8740 |
+| `CTFC_DATA_DIR` | Where data is stored |
+| `CTFC_MASTER_KEY` | Use this passphrase as the master key instead of DPAPI or the Keychain. Useful if PowerShell is blocked. Changing it makes existing saved keys unreadable. |
+| `CTFC_NO_BROWSER` | Set to `1` to stop the browser opening automatically |
+| `TF_VERSION` | Terraform version for `setup.bat` (default 1.6.6) |
+
+## Troubleshooting
+
+- **"Port 8740 is in use"**: the console is probably already running. Close the other window, or set `CTFC_PORT`.
+- **`setup.bat` can't download Terraform**: download `terraform_1.6.6_windows_amd64.zip` from https://releases.hashicorp.com/terraform/1.6.6/ yourself and put `terraform.exe` in the `bin` folder. Or point to an existing terraform.exe under **Setup**.
+- **"Load provider schema" fails**: Terraform must reach `registry.terraform.io`. Behind a proxy, set `HTTPS_PROXY` before running `start.bat`.
+- **Key test says "Unauthorized"**, check three things:
+  - the key value
+  - that it hasn't expired
+  - that your public IP is on the key's allowlist
+- **Key test says the key belongs to another account**: the account ID you entered doesn't match the key.
+- **Keys can't be decrypted after moving to a new PC**: this is by design, since DPAPI ties the master key to your Windows login on that PC. Use **Replace value** to enter the keys again.
+
+## Tests
+
+`npm test` runs 27 end-to-end tests against a stand-in Cato API and a stand-in Terraform (in `test/`). No network access is needed.

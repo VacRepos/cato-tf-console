@@ -1,0 +1,4 @@
+# Normal text everywhere, except Windows scripts stay byte-for-byte (CRLF). Last match wins.
+* text=auto
+*.bat -text
+*.ps1 -text
