@@ -2,6 +2,9 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.18 — 2026-12-11
+- Template run from a CSV or Excel file: when a Routed range's gateway is in the site's native range but the range sits on a LAN interface, the button to move it to the native LAN is now right under the error, not only at the top of the page. One click moves it, saves the template and checks your file again.
+
 ## 0.4.17 — 2026-12-11
 - Collapse the left menu (to icons) and the list column (queries, resources, templates) to make room. The arrow buttons at their top do it; your choice is remembered.
 - Template run: a network range linked to a LAN interface shows “Put it on the native LAN of site” to move it in one click, and a gateway that's in the site's native range points to it.

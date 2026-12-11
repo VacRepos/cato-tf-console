@@ -158,7 +158,7 @@ Object.assign(ACT, {
   'csvcol-none': async el => { const k = el.dataset.key, sec = el.dataset.sec, cols = ((S.csvPickCols || {})[k] || []).filter(x => !x.req && (sec === undefined || (x.section || '') === sec)), p = csvPicked(k); cols.forEach(x => { p.delete(x.c); if (x.def) p.add('!' + x.c); }); await saveCsvPicks(k, [...p]); }
 });
 document.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.csvpick !== undefined) S.csvPickOpen[e.target.dataset.csvpick] = e.target.open; }, true);
-function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr, textVal, openKey, openVal, note, pickKey }) {
+function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr, textVal, openKey, openVal, note, pickKey, fix }) {
   if (pickKey) (S.csvPickCols = S.csvPickCols || {})[pickKey] = cols;
   const c = check, bad = c.rows.filter(r => r.errs.length);
   return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
@@ -169,7 +169,7 @@ function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr,
     ${has ? `<div class="csv-res">${c.errors.map(e => `<div class="errbox">${esc(e)}</div>`).join('')}
       ${c.pending ? '<p class="muted">Looking up names and states in Cato…</p>' : `<p><b>${c.rows.length}</b> row${c.rows.length === 1 ? '' : 's'} → <b>${c.rows.length * units}</b> resource${c.rows.length * units === 1 ? '' : 's'}. ${bad.length ? `<span class="st-bad">${bad.length} row${bad.length === 1 ? '' : 's'} need fixing.</span>` : c.rows.length ? '<span class="st-ok">All rows look complete.</span>' : ''}</p>
       ${!bad.length && !c.errors.length && !c.pending ? confirmHTML(c) : ''}
-      ${bad.length ? `<ul class="rowerrs">${bad.slice(0, 12).map(r => `<li><b>Row ${r.rowNo}${r.name ? ` (${esc(r.name)})` : ''}:</b> ${r.errs.slice(0, 4).map(esc).join('; ')}${r.errs.length > 4 ? ` +${r.errs.length - 4} more` : ''}</li>`).join('')}${bad.length > 12 ? `<li>…and ${bad.length - 12} more rows</li>` : ''}</ul>` : ''}`}</div>` : ''}
+      ${bad.length ? `<ul class="rowerrs">${bad.slice(0, 12).map(r => `<li><b>Row ${r.rowNo}${r.name ? ` (${esc(r.name)})` : ''}:</b> ${r.errs.slice(0, 4).map(esc).join('; ')}${r.errs.length > 4 ? ` +${r.errs.length - 4} more` : ''}</li>`).join('')}${bad.length > 12 ? `<li>…and ${bad.length - 12} more rows</li>` : ''}</ul>${fix ? fix(bad) : ''}` : ''}`}</div>` : ''}
   </div>`;
 }
 
@@ -329,7 +329,7 @@ const inCidr = (ip, c) => { const a = ip4(ip), r = cidr4(c); return a === null |
 // - a LAN interface must not take the new site's native LAN port, and two interfaces can't share a port;
 // - a LAN interface's local IP sits inside its subnet;
 // - a Routed range's gateway (next hop) sits inside the subnet of the LAN interface it is on.
-function templatePortIssues(t, valsBy) {
+function templatePortIssues(t, valsBy, fixAt = 'right under this message') {
   const errs = [], site = siteItemOf(t.items); if (!site) return errs;
   for (const it of t.items) {
     const v = valsBy[it.label] || {};
@@ -339,7 +339,7 @@ function templatePortIssues(t, valsBy) {
       const sv = valsBy[site.label] || {}, p = CTFC_FIELDS.portsFor(sv.connection_type), nativePort = sv['native_range.interface_index'] || (p && p.def);
       const onNative = (tgt && link[2] && tgt === site) || (!tgt && v.interface_index && v.interface_index === nativePort);
       const where = onNative ? { sub: sv['native_range.native_network_range'], name: 'the site’s native range' } : tgt && tgt.type === 'cato_lan_interface' ? { sub: (valsBy[tgt.label] || {}).subnet, name: `${tgt.label}’s subnet` } : null;
-      if (where && where.sub && inCidr(v.gateway, where.sub) === false) errs.push(`${it.label}.gateway: ${v.gateway} isn't inside ${where.name} (${where.sub}). For a Routed range the gateway is the next-hop router on the LAN the range is on (the transit range), so it must be an address in that subnet.` + (!onNative && inCidr(v.gateway, sv['native_range.native_network_range']) ? ` It is inside the site’s native range, so the range probably belongs on the native LAN: use “Put it on the native LAN of ${site.label}” at the top of this page.` : ''));
+      if (where && where.sub && inCidr(v.gateway, where.sub) === false) errs.push(`${it.label}.gateway: ${v.gateway} isn't inside ${where.name} (${where.sub}). For a Routed range the gateway is the next-hop router on the LAN the range is on (the transit range), so it must be an address in that subnet.` + (!onNative && inCidr(v.gateway, sv['native_range.native_network_range']) ? ` It is inside the site’s native range, so the range probably belongs on the native LAN: click “Put ${it.label} on the native LAN of ${site.label}” (${fixAt}).` : ''));
     }
   }
   const sv = valsBy[site.label] || {}, conn = sv.connection_type, p = CTFC_FIELDS.portsFor(conn), native = sv['native_range.interface_index'] || (p && p.def) || '';
@@ -358,6 +358,12 @@ function runFieldsOf(it) {
   for (const f of fields) { const pv = it.values[f.k]; f.pre = pv !== undefined && pv !== ''; }
   return { form, fields };
 }
+// Network ranges in a template that sit on one of its LAN interfaces while it also creates a socket site.
+function rangesOnLan(t) {
+  if (!t || !t.items.some(i => i.type === 'cato_socket_site')) return [];
+  return t.items.filter(i => i.type === 'cato_network_range' && /^@link:[^#]+$/.test(String(i.values.interface_id || '')) && (t.items.find(x => x.label === i.values.interface_id.slice(6)) || {}).type === 'cato_lan_interface');
+}
+const moveBtnHTML = (i, site, primary) => `<button class="btn${primary ? ' primary' : ''}" data-act="tpl-range-native" data-item="${esc(i.label)}">Put ${esc(i.label)} on the native LAN of ${esc(site.label)}</button>`;
 function templateRunHTML() {
   const list = (S.templates || []).slice().sort((a, b) => a.name.localeCompare(b.name));
   if (S.trun && !runTpl()) S.trun = null;
@@ -368,9 +374,8 @@ function templateRunHTML() {
   if (!t) return `${pick}<section class="pane form"><div class="empty">${list.length ? 'Pick a template on the left to run it.' : 'Create a template first under Templates.'}</div></section>${outBackdropHTML()}<section class="pane out${outPaneClass()}" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section>`;
   const R = S.trun, csv = R.input === 'csv', unl = unlinkedSiteItems(t.items), siteIt = siteItemOf(t.items), unr = unlinkedRangeItems(t.items), rl = rangeLinkOf(t.items);
   const linkLines = [...unl.map(i => `<li><b>${esc(i.label)}</b> → Site ID: the new site (${esc(siteIt.label)})</li>`), ...unr.map(i => `<li><b>${esc(i.label)}</b> → Interface ID: ${esc(rl.l)} <span class="muted">(change it in the template to put the range on a LAN interface instead)</span></li>`)];
-  const sockSite = t.items.find(i => i.type === 'cato_socket_site');
-  const onLan = sockSite ? t.items.filter(i => i.type === 'cato_network_range' && /^@link:[^#]+$/.test(String(i.values.interface_id || '')) && (t.items.find(x => x.label === i.values.interface_id.slice(6)) || {}).type === 'cato_lan_interface') : [];
-  const moveNote = onLan.map(i => `<div class="callout"><b>${esc(i.label)} sits on the LAN interface ${esc(i.values.interface_id.slice(6))}.</b><p>So its gateway must be inside that interface’s subnet. If this range belongs on the site’s native LAN (the transit range), move it.</p><div class="btn-row"><button class="btn" data-act="tpl-range-native" data-item="${esc(i.label)}">Put it on the native LAN of ${esc(sockSite.label)}</button></div></div>`).join('');
+  const sockSite = t.items.find(i => i.type === 'cato_socket_site'), onLan = rangesOnLan(t);
+  const moveNote = onLan.map(i => `<div class="callout"><b>${esc(i.label)} sits on the LAN interface ${esc(i.values.interface_id.slice(6))}.</b><p>So its gateway must be inside that interface’s subnet. If this range belongs on the site’s native LAN (the transit range), move it.</p><div class="btn-row">${moveBtnHTML(i, sockSite)}</div></div>`).join('');
   const linkCallout = moveNote + (linkLines.length ? `<div class="callout"><b>Some resources aren’t connected to the others in this template.</b><p>Without these links each run asks for the IDs (or fails). Link them and they’re filled in on every run:</p><ul class="m0">${linkLines.join('')}</ul><div class="btn-row"><button class="btn primary" data-act="tpl-autolink">Link ${linkLines.length === 1 ? 'it' : 'them'}</button></div></div>` : '');
   const items = t.items.map(it => {
     wantLookups(R.values[it.label]);
@@ -445,7 +450,9 @@ function runCsvCheck(t) {
 function runCsvHTML(t) {
   const R = S.trun, c = runCsvCheck(t);
   return csvBoxHTML({ has: !c.empty, name: R.csvName, cols: runCsvColumns(t), pickKey: 'tpl:' + t.id, check: c, units: t.items.length, genAct: 'trun-csv-gen', fileAttr: 'data-truncsv', textAttr: 'data-truncsvtext', textVal: R.csvText, openKey: 'run', openVal: R.open_paste,
-    note: 'Your column choice is remembered for this template. Every row becomes one deployment of the whole template. Leave a prefilled column empty to keep the template’s value.' });
+    note: 'Your column choice is remembered for this template. Every row becomes one deployment of the whole template. Leave a prefilled column empty to keep the template’s value.',
+    fix: bad => { const site = t.items.find(i => i.type === 'cato_socket_site'), on = rangesOnLan(t).filter(i => bad.some(r => r.errs.some(e => e.startsWith(i.label + '.gateway') && e.includes('native LAN'))));
+      return on.length ? `<div class="btn-row">${on.map(i => moveBtnHTML(i, site, true)).join('')}</div>` : ''; } });
 }
 // Turns "@link:<item>" into a Terraform reference to that item's resource in the same deployment.
 function resolveLinks(v, prefix, items) {
@@ -477,8 +484,8 @@ async function tPlan() {
       return { type: it.type, label: `${R.name}_${it.label}`, values: resolveLinks(res.vals, R.name, t.items) };
     });
     if (Object.keys(R.errs).length) { render(); toast('Fix the highlighted fields first.'); return; }
-    const pi = templatePortIssues(t, Object.fromEntries(t.items.map(it => [it.label, formOf('run:' + it.label).values])));
-    if (pi.length) { S.wErr = 'Check the ports before planning:\n\n' + pi.join('\n'); render(); return; }
+    const pi = templatePortIssues(t, Object.fromEntries(t.items.map(it => [it.label, formOf('run:' + it.label).values])), 'at the top of the run values');
+    if (pi.length) { S.wErr = 'Check these before planning:\n\n' + pi.join('\n'); render(); return; }
     name = R.name;
   }
   S.wbusy = `Running terraform plan for ${resources.length} resource${resources.length === 1 ? '' : 's'}…`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
