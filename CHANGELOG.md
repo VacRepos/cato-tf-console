@@ -2,6 +2,9 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.7 — 2026-12-11
+- Templates page: a CSV… button on each template (and Generate CSV… in the template editor) opens the template run with Values from CSV ready, so you can pick columns and generate the CSV straight away.
+
 ## 0.4.6 — 2026-12-11
 - Ticking a CSV column (or any other button) no longer jumps you back to the top of the page. The console keeps your scroll position and the focused control when it redraws the same page; opening another query or resource still starts at the top.
 

@@ -46,7 +46,7 @@ function templatesViewHTML() {
     ${list.length ? `<div class="tpl-grid">${list.map(t => `<article class="tpl-card"><div class="tpl-card-h"><h2>${esc(t.name)}</h2><span class="muted">${t.items.length} resource${t.items.length === 1 ? '' : 's'}</span></div>
       ${t.description ? `<p class="tpl-desc">${esc(t.description)}</p>` : ''}
       <div class="tpl-chips">${t.items.map(i => `<span class="chip" title="${esc(i.type)}"><b>${esc(i.label)}</b> ${esc(wInfo(i.type).name)}</span>`).join('')}</div>
-      <div class="tpl-card-f"><span class="muted">Updated ${fmtWhen(t.updated)}</span><div class="btn-row"><button class="btn sm" data-act="tpl-open" data-id="${t.id}">Open</button><button class="btn sm primary-w" data-act="tpl-run" data-id="${t.id}">Run…</button></div></div></article>`).join('')}</div>`
+      <div class="tpl-card-f"><span class="muted">Updated ${fmtWhen(t.updated)}</span><div class="btn-row"><button class="btn sm" data-act="tpl-open" data-id="${t.id}">Open</button><button class="btn sm" data-act="tpl-run" data-id="${t.id}" data-csv="1" title="Open the run with Values from CSV: pick columns, generate the CSV, upload it">CSV…</button><button class="btn sm primary-w" data-act="tpl-run" data-id="${t.id}">Run…</button></div></div></article>`).join('')}</div>`
       : '<div class="empty">No templates yet. Create one, tick the resources it should deploy, then prefill the values that stay the same every time.</div>'}</div>`;
 }
 
@@ -77,7 +77,7 @@ function tplPickListHTML(items, q) {
 function templateEditorHTML() {
   const t = S.tpl;
   return `<div class="page wide tpl-ed"><div class="page-h"><div><button class="linkbtn" data-act="tpl-back">← All templates</button><h1>${esc(t.name || 'Untitled template')}</h1></div>
-    <div class="btn-row"><button class="btn ghost" data-act="tpl-del">Delete</button><button class="btn" data-act="tm-open-add">Add resources</button><button class="btn" data-act="tpl-run" data-id="${t.id}"${S.tplDirty ? ' disabled title="Save first"' : ''}>Run…</button><button class="btn primary" id="tplSave" data-act="tpl-save"${S.tplDirty ? '' : ' disabled'}>${S.tplDirty ? 'Save template' : 'Saved'}</button></div></div>
+    <div class="btn-row"><button class="btn ghost" data-act="tpl-del">Delete</button><button class="btn" data-act="tm-open-add">Add resources</button><button class="btn" data-act="tpl-run" data-id="${t.id}" data-csv="1"${S.tplDirty ? ' disabled title="Save first"' : ' title="Open the run with Values from CSV: pick columns, generate the CSV, upload it"'}>Generate CSV…</button><button class="btn" data-act="tpl-run" data-id="${t.id}"${S.tplDirty ? ' disabled title="Save first"' : ''}>Run…</button><button class="btn primary" id="tplSave" data-act="tpl-save"${S.tplDirty ? '' : ' disabled'}>${S.tplDirty ? 'Save template' : 'Saved'}</button></div></div>
     <div class="form-grid tpl-meta"><div class="field"><label for="tp_name">Name<span class="req">Required</span></label><input id="tp_name" data-tp="name" type="text" value="${esc(t.name)}" autocomplete="off"></div>
       <div class="field"><label for="tp_desc">Description</label><input id="tp_desc" data-tp="description" type="text" value="${esc(t.description || '')}" autocomplete="off"></div></div>
     <div class="callout plain"><b>Prefill what stays the same every time.</b><p>Leave the rest empty and fill it in when you run the template, by hand or with a CSV. Prefilled values aren't locked: you can still change any of them in a run. For ID fields, pick “Use … from this template” to link to a resource the template creates. Terraform then creates them in the right order and passes the new ID along.</p></div>
@@ -445,6 +445,7 @@ Object.assign(ACT, {
     if (!S.templates) await loadTemplates();
     if (S.plan) { toast('Apply or discard the current plan first.'); S.view = 'run'; S.mode = canWrite() ? 'write' : S.mode; return; }
     startRun(el.dataset.id); S.tpl = null; S.view = 'run'; S.wmode = 'template';
+    if (el.dataset.csv && S.trun) S.trun.input = 'csv';
     if (!canWrite()) { S.lockPop = true; toast('Running a template needs a write key for this account.'); return; }
     S.mode = 'write'; await loadSchema(); loadResources();
   },
