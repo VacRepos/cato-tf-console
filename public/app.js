@@ -454,6 +454,18 @@ function tableHTML(rows) {
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 500).map(r => `<tr>${cols.map(c => `<td title="${esc(r[c])}">${esc(String(r[c] ?? '').slice(0, 120))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${rows.length > 500 ? `<p class="tagline">Showing 500 of ${rows.length} rows. Download CSV for all of them.</p>` : ''}`;
 }
 function toCSV(rows) { if (!rows.length) return ''; const cols = [...new Set(rows.flatMap(r => Object.keys(r)))]; return [cols.join(','), ...rows.map(r => cols.map(c => csvEsc(r[c])).join(','))].join('\n'); }
+// Results / plan pane can be enlarged: 'big' = 92% of the window, 'full' = browser full screen.
+// Full screen is requested on the whole page (not the pane), so re-renders don't drop out of it.
+const MAX_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+function outMaxBtnsHTML() {
+  if (!S.outMax) return `<button class="btn ghost sm out-max" data-act="out-max" data-v="big" title="Show this larger">${MAX_ICON} Expand</button>`;
+  return (S.outMax === 'big' ? `<button class="btn ghost sm out-max" data-act="out-max" data-v="full" title="Fill the whole screen">${MAX_ICON} Full screen</button>` : `<button class="btn ghost sm out-max" data-act="out-max" data-v="big" title="Leave full screen">Exit full screen</button>`) +
+    `<button class="btn ghost sm" data-act="out-max" data-v="" title="Back to normal size (Esc)">Close</button>`;
+}
+function outPaneClass() { return S.outMax ? ` maxed${S.outMax === 'full' ? ' full' : ''} ${S.mode === 'write' ? 'is-write' : 'is-read'}` : ''; }
+// The enlarged pane hides the top bar, so it repeats the mode and account.
+function outCtxHTML() { if (!S.outMax) return ''; const a = acct(S.acct); return `<span class="out-ctx ${S.mode === 'write' ? 'is-write' : 'is-read'}">${S.mode === 'write' ? 'Write' : 'Read'}${a ? ` · ${esc(a.name)} · ${esc(a.id)}` : ''}</span>`; }
+function outBackdropHTML() { return S.outMax ? '<div class="out-backdrop" data-act="out-max" data-v=""></div>' : ''; }
 function readOutputHTML() {
   const o = curOp(); if (!o) return '';
   const c = S.input === 'csv' ? csvCheck(o) : null;
@@ -468,7 +480,7 @@ function readOutputHTML() {
   else if (S.outTab === 'request') body = `<div class="code-wrap"><button class="btn ghost sm copy" data-act="copy-req">Copy</button><pre class="code">${esc(requestText())}</pre></div>`;
   else body = (errs.length ? `<div class="errbox">${errs.slice(0, 5).map(r => (S.out.runs.length > 1 ? `Line ${r.line}: ` : '') + (r.errors || []).map(e => e.message).join('; ')).map(esc).join('\n')}</div>` : '') + (rows.length || !errs.length ? tableHTML(rows) : '');
   const meta = S.out && !S.busy ? `${S.out.runs.length > 1 ? S.out.runs.length + ' runs · ' : ''}${rows.length} rows · ${S.out.ms} ms${errs.length ? ` · <span class="st-bad">${errs.length} failed</span>` : ''}` : '';
-  return `<div class="out-head"><div class="out-title"><b>Results</b><span class="out-meta">${meta}</span></div><div class="out-acts">${rows.length ? '<button class="btn ghost sm" data-act="dl-csv">Download CSV</button><button class="btn ghost sm" data-act="dl-json">Download JSON</button>' : ''}<button class="btn primary" data-act="run-read"${S.busy || needCsv || !keyUsable(keyOf(S.key)) ? ' disabled' : ''}>${S.input === 'csv' && c && c.ready.length ? `Run ${c.ready.length} queries` : 'Run query'}</button></div></div>
+  return `<div class="out-head"><div class="out-title">${outCtxHTML()}<b>Results</b><span class="out-meta">${meta}</span></div><div class="out-acts">${outMaxBtnsHTML()}${rows.length ? '<button class="btn ghost sm" data-act="dl-csv">Download CSV</button><button class="btn ghost sm" data-act="dl-json">Download JSON</button>' : ''}<button class="btn primary" data-act="run-read"${S.busy || needCsv || !keyUsable(keyOf(S.key)) ? ' disabled' : ''}>${S.input === 'csv' && c && c.ready.length ? `Run ${c.ready.length} queries` : 'Run query'}</button></div></div>
   ${needCsv ? '<div class="csv-gate" role="alert"><b>CSV is required to continue.</b> Generate the CSV, fill it in and upload it.</div>' : ''}
   ${!keyUsable(keyOf(S.key)) ? '<div class="csv-gate"><b>No working key for this account.</b> Add or pick one first.</div>' : ''}
   <div class="tabs sm" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="tab" data-act="out-tab" data-v="${k}" aria-selected="${S.outTab === k}">${l}</button>`).join('')}</div><div style="height:12px"></div>${body}`;
@@ -487,7 +499,7 @@ function readViewHTML() {
       <div class="form-tools"><div class="inmode" role="group" aria-label="How values are entered"><span class="inmode-l">Values from</span><button data-act="input" data-v="manual" aria-pressed="${S.input === 'manual'}">Manual form</button><button data-act="input" data-v="csv" aria-pressed="${S.input === 'csv'}">CSV file</button></div></div>
       ${S.input === 'csv' ? csvPanelHTML(o) : readFormHTML(o, errs)}
       <datalist id="tf-list">${TIMEFRAMES.map(t => `<option value="${t}">`).join('')}</datalist></section>
-    <section class="pane out" aria-label="Results"><div id="output">${readOutputHTML()}</div></section></div>`;
+    ${outBackdropHTML()}<section class="pane out${outPaneClass()}" aria-label="Results"><div id="output">${readOutputHTML()}</div></section></div>`;
 }
 function readFormHTML(o, errs) {
   const fs_ = readFields(o), form = formOf('read');
@@ -640,7 +652,7 @@ function writeOutputHTML() {
     else if (ap) btns = S.wEdit && ap.ok ? '<button class="btn" data-act="w-edit-cancel">Back to States</button>' : S.wmode === 'template' && S.view === 'run' ? '<button class="btn" data-act="w-reset">Run the template again</button>' : '<button class="btn" data-act="w-reset">Make another change</button>';
     else btns = `<button class="btn primary" data-act="w-plan"${(S.wmode === 'template' ? runTpl() : S.wType) ? '' : ' disabled'}>${S.wEdit ? 'Run plan for this edit' : (S.wmode === 'template' ? S.trun && S.trun.input === 'csv' : S.wInput === 'csv') ? 'Run plan for every CSV row' : 'Run plan'}</button>${S.wEdit ? '<button class="btn ghost" data-act="w-edit-cancel">Cancel edit</button>' : ''}`;
   }
-  return `<div class="out-head"><div class="out-title"><b>Run</b><span class="out-meta">${p && !ap ? 'Plan ready · waiting for your approval' : ''}</span></div></div>${body}<div class="btn-row">${btns}</div>${resourcesHTML()}`;
+  return `<div class="out-head"><div class="out-title">${outCtxHTML()}<b>Run</b><span class="out-meta">${p && !ap ? 'Plan ready · waiting for your approval' : ''}</span></div><div class="out-acts">${outMaxBtnsHTML()}</div></div>${body}<div class="btn-row">${btns}</div>${resourcesHTML()}`;
 }
 function resourcesHTML() {
   const r = S.resources; if (!r || S.view !== 'run') return '';
@@ -674,7 +686,7 @@ function writeViewHTML() {
       ${opt.length ? `<details class="more"${S.moreOpen ? ' open' : ''} data-more><summary>Optional settings (${opt.length})</summary><div class="form-grid">${groupedFieldsHTML(opt, errs, formOf('single'))}</div></details>` : ''}
       <details class="more"><summary>What will be written (${esc(type)}.tf.json)</summary><div class="code-wrap"><pre class="code" id="wpreview">${esc(JSON.stringify(preview, null, 2))}</pre></div></details>`}
     </section>
-    <section class="pane out" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section></div>`;
+    ${outBackdropHTML()}<section class="pane out${outPaneClass()}" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section></div>`;
 }
 async function loadSchema(force) {
   if (S.schema && !force) return;
@@ -773,7 +785,17 @@ function shiftRows(obj, k, i, n) {
     obj[`${k}[${j - 1}]` + key.slice(pre.length)] = obj[key]; delete obj[key];
   }
 }
+function setOutMax(v) {
+  const was = S.outMax; S.outMax = v || null;
+  try {
+    if (S.outMax === 'full' && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+    if (S.outMax !== 'full' && was === 'full' && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  } catch (e) { /* full screen not allowed: the pane still fills the window */ }
+}
+// Esc in full screen is handled by the browser: drop back to the large view.
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && S.outMax === 'full') { S.outMax = 'big'; render(); } });
 const ACT = {
+  'out-max': el => { setOutMax(el.dataset.v); },
   'row-add': el => { const form = formOf(el.dataset.form), k = el.dataset.k; if (!form) return false; const f = allFields(formFields(form)).find(x => x.k === k); form.values[k + '#n'] = String((f ? f.count : 0) + 1); if (form.errs) delete form.errs[k]; if (form.onChange) form.onChange(k); },
   'row-del': el => { const form = formOf(el.dataset.form), k = el.dataset.k, i = Number(el.dataset.i); if (!form) return false; const f = allFields(formFields(form)).find(x => x.k === k), n = f ? f.count : 0; shiftRows(form.values, k, i, n); shiftRows(form.other, k, i, n); if (form.errs) for (const e of Object.keys(form.errs)) if (e.startsWith(k + '[')) delete form.errs[e]; form.values[k + '#n'] = String(Math.max(0, n - 1)); if (form.onChange) form.onChange(k); },
   'pick-open': el => { const k = el.dataset.k; S.picker = S.picker === k ? null : k; S.pickerQ = ''; render(); const q = document.querySelector('.pk-q'); if (q) q.focus(); const on = document.querySelector('#pk-list .pk-row.on'); if (on) on.scrollIntoView({ block: 'nearest' }); return false; },
@@ -785,8 +807,9 @@ const ACT = {
     try { const r = await api('POST', '/api/settings', { favCountries: next }); S.st.settings = { ...S.st.settings, ...r.settings }; } catch (e) { toast('Could not save favourites: ' + e.message); }
     return false;
   },
-  view: async el => { S.view = el.dataset.v; S.lockPop = false; if (S.view === 'states') S.tfstate = null; if (S.view === 'history') { S.history = null; render(); S.history = await api('GET', '/api/history'); } if (S.view === 'run' && S.mode === 'write') { await loadSchema(); loadResources(); } },
+  view: async el => { S.view = el.dataset.v; S.lockPop = false; setOutMax(null); if (S.view === 'states') S.tfstate = null; if (S.view === 'history') { S.history = null; render(); S.history = await api('GET', '/api/history'); } if (S.view === 'run' && S.mode === 'write') { await loadSchema(); loadResources(); } },
   mode: async el => {
+    setOutMax(null);
     const m = el.dataset.v; if (m === S.mode) return;
     if (m === 'write' && !canWrite()) { S.lockPop = true; return; }
     S.mode = m; S.lockPop = false; S.view = 'run';
@@ -926,7 +949,7 @@ document.addEventListener('change', e => { const el = e.target; if (el.dataset.c
 document.addEventListener('keydown', e => {
   if (S.picker && e.key === 'Escape') { S.picker = null; S.pickerQ = ''; render(); return; }
   if (S.picker && e.key === 'Enter' && e.target.dataset.pickq !== undefined) { e.preventDefault(); const b = document.querySelector('#pk-list .pk-name'); if (b) b.click(); return; }
-  if (e.key === 'Escape') { if (S.lockPop) { S.lockPop = false; render(); } else if (!$('modal').hidden) closeModal(); } });
+  if (e.key === 'Escape') { if (S.lockPop) { S.lockPop = false; render(); } else if (!$('modal').hidden) closeModal(); else if (S.outMax) { setOutMax(null); render(); } } });
 document.addEventListener('dragover', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.add('over'); });
 document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.remove('over'); });
 document.addEventListener('drop', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (!z) return; z.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) readFile(f); });

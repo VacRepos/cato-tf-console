@@ -2,6 +2,9 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.1 — 2026-12-11
+- Expand the results (Read) or the plan (Write) to almost the whole window, or to full screen, to see everything at once. Esc or Close puts it back. The enlarged view still shows Read/Write and the account.
+
 ## 0.4.0 — 2026-12-11
 - No more JSON boxes. Every option of every Read query and every Write resource is now a form box.
 - Read: options that are groups (filters, sorting, paging) get their own boxes and dropdowns, in sections you open when you need them.

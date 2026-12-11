@@ -620,3 +620,19 @@ body.m-write{--accent-text:#fca5a5}
 .mchk { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 400; text-transform: none; letter-spacing: 0; margin: 0; overflow-wrap: anywhere; cursor: pointer; }
 .mchk input { width: auto; margin: 0; }
 .readsec summary .muted { font-weight: 400; }
+
+/* Results / plan pane enlarged: 92% of the window, or the whole screen */
+.out-backdrop{position:fixed;inset:0;background:rgba(8,12,20,.6);z-index:59;backdrop-filter:blur(2px)}
+.pane.out.maxed{position:fixed;inset:4vh 4vw;z-index:60;overflow:auto;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:calc(var(--radius) + 6px);box-shadow:0 28px 80px rgba(0,0,0,.45);padding:22px 26px}
+.pane.out.maxed.full{inset:0;border-radius:0;border:0;padding:20px 28px}
+.pane.out.maxed .out-head{position:sticky;top:-22px;z-index:2;background:var(--surface);margin:-22px -26px 14px;padding:16px 26px 12px;border-bottom:1px solid var(--line)}
+.pane.out.maxed.full .out-head{top:-20px;margin:-20px -28px 14px;padding:14px 28px 12px}
+.pane.out.maxed .tbl-wrap,.pane.out.maxed .code{max-height:calc(92vh - 210px)}
+.pane.out.maxed.full .tbl-wrap,.pane.out.maxed.full .code{max-height:calc(100vh - 190px)}
+.pane.out.maxed .log{max-height:calc(92vh - 260px)}
+.out-max svg{vertical-align:-2px;margin-right:2px}
+@media (max-width:760px){.pane.out.maxed{inset:8px;padding:16px}.pane.out.maxed .out-head{top:-16px;margin:-16px -16px 12px;padding:12px 16px}}
+.pane.out.maxed.is-read{border-top:5px solid var(--read-bg)}
+.pane.out.maxed.is-write{border-top:5px solid var(--write-bg)}
+.out-ctx{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;letter-spacing:.02em;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.out-ctx.is-read{background:var(--read-bg)}.out-ctx.is-write{background:var(--write-bg)}
