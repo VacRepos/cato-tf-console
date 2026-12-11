@@ -70,7 +70,7 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
   - Dropdowns for every value with a known list (from the Cato API), searchable country/state/time zone pickers with starred countries, and a clear prompt for typed values (bandwidth in Mbps, CIDR, IPs).
   - Plan, approve, apply. A warning if a plan changes anything you didn't ask for.
   - Production accounts need the account name typed before an apply.
-- **CSV in Write mode.** Switch **Values from** to **CSV file**, press **Generate CSV**, fill one row per resource, upload it, then plan and apply all rows together. Rows are checked first, including dropdown values like site type and state.
+- **CSV in Write mode.** Switch **Values from** to **CSV file**, tick the optional columns you want (required ones are always included), press **Generate CSV**, fill one row per resource, upload it, then plan and apply all rows together. Rows are checked first, including dropdown values like site type and state.
 - **Templates.** Pick resources with check boxes, prefill the values that stay the same, and link ID fields to another resource in the same template (e.g. a static host on the site the template creates). Shared by all accounts.
 - **Template runs.** Run a template from Write mode by hand, or once per CSV row (Generate CSV gives the columns). Everything is planned and applied together as one deployment.
 - **States.** Everything in each account's Terraform state, grouped by deployment, with Cato IDs. Edit a resource's settings, destroy one resource or a whole deployment.

@@ -228,6 +228,15 @@ route('POST', '/api/settings', b => {
   if (b.updateCheck !== undefined) s.updateCheck = !!b.updateCheck;
   if (b.updateSkip !== undefined) s.updateSkip = String(b.updateSkip || '') || undefined;
   if (b.favCountries !== undefined) s.favCountries = (Array.isArray(b.favCountries) ? b.favCountries : []).map(String).filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 50);
+  // CSV column picks per generator ("w:<type>", "tpl:<id>", "r:<query>"): a patch, null removes one.
+  if (b.csvCols && typeof b.csvCols === 'object') {
+    const cur = s.csvCols && typeof s.csvCols === 'object' ? s.csvCols : {};
+    for (const [k, v] of Object.entries(b.csvCols).slice(0, 50)) {
+      if (!/^[\w:.\-]{1,200}$/.test(k)) continue;
+      if (v === null) delete cur[k]; else if (Array.isArray(v)) cur[k] = v.map(String).filter(c => c.length <= 300).slice(0, 500);
+    }
+    s.csvCols = cur;
+  }
   store.writeJSON('settings.json', s);
   return { ok: true, settings: s, terraform: tf.tfVersion() };
 });

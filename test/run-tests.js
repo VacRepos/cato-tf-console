@@ -184,6 +184,13 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
   });
   await t('deletes a template', async () => { assert.strictEqual((await api('DELETE', '/api/templates/' + tpl.id)).status, 200); assert.strictEqual((await api('GET', '/api/templates')).j.length, 0); });
   await t('history records reads, writes and key changes', async () => { const h = (await api('GET', '/api/history')).j; assert.ok(h.some(x => x.mode === 'write' && /Create cato_socket_site.lab_branch/.test(x.what))); assert.ok(h.some(x => x.mode === 'read')); assert.ok(h.some(x => /Key added/.test(x.what))); assert.ok(!JSON.stringify(h).includes('LABWRITEKEY')); });
+  await t('CSV column picks are saved per generator, and null removes one', async () => {
+    let r = await api('POST', '/api/settings', { csvCols: { 'w:cato_socket_site': ['native_range.vlan', 'site_location.city'], 'r:query.entityLookup': ['limit'] } });
+    assert.deepStrictEqual(r.j.settings.csvCols['w:cato_socket_site'], ['native_range.vlan', 'site_location.city']);
+    r = await api('POST', '/api/settings', { csvCols: { 'r:query.entityLookup': null, 'bad key!': ['x'] } });
+    assert.ok(!('r:query.entityLookup' in r.j.settings.csvCols) && !('bad key!' in r.j.settings.csvCols));
+    assert.deepStrictEqual((await api('GET', '/api/state')).j.settings.csvCols['w:cato_socket_site'], ['native_range.vlan', 'site_location.city']);
+  });
   await t('a key can be switched between read-only and write, and renamed', async () => {
     let r = await api('POST', `/api/keys/${readKey.id}/edit`, { perm: 'Edit', label: 'lab-read-now-write' }); assert.strictEqual(r.status, 200);
     assert.strictEqual(r.j.perm, 'Edit'); assert.strictEqual(r.j.label, 'lab-read-now-write'); assert.strictEqual(r.j.last4, 'abcd'); assert.ok(!('enc' in r.j), 'value never returned');

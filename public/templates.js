@@ -118,12 +118,44 @@ function csvLookupsPending(values) {
   return pending;
 }
 function csvStamp() { const d = new Date(), p2 = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`; }
-function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr, textVal, openKey, openVal, note }) {
+/* ---------- CSV column picker, shared by every Generate CSV ----------
+   Columns: { c: column name, label, req: needs a value in every row, group, note, ex: example value }.
+   Required columns are always in the CSV; optional ones are ticked by the user and remembered
+   per generator in settings.csvCols[key]. An uploaded CSV may still hold any known column. */
+S.csvPickOpen = S.csvPickOpen || {};
+const LOCK_SVG = (c, label) => `<svg width="12" height="12" viewBox="0 0 16 16" ${label ? 'role="img" aria-label="Required"' : 'aria-hidden="true"'}><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="${c}" stroke-width="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="${c}" stroke-width="1.6"/></svg>`;
+function csvPicked(key) { const s = S.st && S.st.settings && S.st.settings.csvCols; return new Set((s && Array.isArray(s[key]) && s[key]) || []); }
+function csvChosen(key, cols) { const p = csvPicked(key); return cols.filter(x => x.req || p.has(x.c)); }
+async function saveCsvPicks(key, list) {
+  const st = S.st.settings || {}; S.st.settings = { ...st, csvCols: { ...(st.csvCols || {}), [key]: list } };
+  try { await api('POST', '/api/settings', { csvCols: { [key]: list } }); } catch (e) { toast('Could not save your column choice: ' + e.message); }
+}
+function csvPickerHTML(key, cols) {
+  const p = csvPicked(key), nReq = cols.filter(x => x.req).length, opt = cols.filter(x => !x.req), nExtra = opt.filter(x => p.has(x.c)).length;
+  const groups = new Map(); for (const x of cols) { const g = x.group || 'Other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(x); }
+  const open = S.csvPickOpen[key] ?? cols.length <= 30;
+  const chip = x => { const on = x.req || p.has(x.c); return `<label class="cp-chip${x.req ? ' req' : on ? ' on' : ''}"><input type="checkbox"${on ? ' checked' : ''}${x.req ? ' disabled' : ` data-act="csvcol-toggle" data-key="${esc(key)}" data-col="${esc(x.c)}"`}><span class="cp-t"><span class="cp-l">${esc(x.label || x.c)}${x.req ? LOCK_SVG('var(--warn)', true) : ''}</span><code>${esc(x.c)}</code>${x.note ? `<span class="cp-note">${esc(x.note)}</span>` : ''}${x.hint ? `<span class="cp-hint">${esc(x.hint)}</span>` : ''}</span></label>`; };
+  return `<details class="csvpick" data-csvpick="${esc(key)}"${open ? ' open' : ''}><summary><span class="csv-cols-h">Columns in your CSV</span><span class="cp-count"><b>${nReq + nExtra}</b> column${nReq + nExtra === 1 ? '' : 's'}: ${nReq} required · <span class="cp-x">${nExtra} extra you picked</span></span></summary>
+    <div class="cp-body">
+      <div class="cp-tools"><span class="cp-legend"><span>${LOCK_SVG('currentColor')} Required: always included</span><span><i class="cp-box"></i> Optional: tick to add</span></span>${opt.length ? `<span class="cp-links"><button type="button" class="linkbtn" data-act="csvcol-all" data-key="${esc(key)}">Add all optional</button><span aria-hidden="true">|</span><button type="button" class="linkbtn" data-act="csvcol-none" data-key="${esc(key)}">Required only</button></span>` : ''}</div>
+      ${[...groups].map(([g, list]) => { const r = list.filter(x => x.req).length, o = list.length - r, e = list.filter(x => !x.req && p.has(x.c)).length; return `<div class="cp-group"><div class="cp-gh"><h4>${esc(g)}</h4><span class="muted">${[r ? `${r} required` : '', o ? `${e} of ${o} optional` : ''].filter(Boolean).join(' · ')}</span></div><div class="cp-grid">${list.map(chip).join('')}</div></div>`; }).join('')}
+    </div></details>`;
+}
+// The CSV file: header of the chosen columns, then two example rows.
+function csvFromCols(cols, first) { return [cols.map(x => x.c).join(','), [first, ...cols.slice(1).map(x => x.ex ?? '')].map(csvEsc).join(',')].join('\n') + '\n'; }
+Object.assign(ACT, {
+  'csvcol-toggle': async el => { const k = el.dataset.key, c = el.dataset.col, p = csvPicked(k); if (p.has(c)) p.delete(c); else p.add(c); await saveCsvPicks(k, [...p]); },
+  'csvcol-all': async el => { const k = el.dataset.key, cols = (S.csvPickCols || {})[k] || []; await saveCsvPicks(k, cols.filter(x => !x.req).map(x => x.c)); },
+  'csvcol-none': async el => { await saveCsvPicks(el.dataset.key, []); }
+});
+document.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.csvpick !== undefined) S.csvPickOpen[e.target.dataset.csvpick] = e.target.open; }, true);
+function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr, textVal, openKey, openVal, note, pickKey }) {
+  if (pickKey) (S.csvPickCols = S.csvPickCols || {})[pickKey] = cols;
   const c = check, bad = c.rows.filter(r => r.errs.length);
   return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
-    ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Generate the CSV, fill in one row per resource, then upload it.</div>'}
+    ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Pick the columns you want, generate the CSV, fill in one row per resource, then upload it.</div>'}
     <div class="csv-btns"><button class="btn primary" data-act="${genAct}">⬇ Generate CSV</button><label class="btn">⬆ Upload CSV<input type="file" accept=".csv,text/csv" ${fileAttr} hidden></label><span class="csv-file">${has ? esc(name || 'pasted.csv') : 'No file yet'}</span>${has ? `<button class="btn ghost sm" data-act="csv-clear">Remove</button>` : ''}</div>
-    <div class="csv-cols"><span class="csv-cols-h">Columns <span class="muted">(${cols.length}, <b>bold</b> = needs a value in every row)</span></span><div class="cols">${cols.map(x => `<code class="${x.req ? 'rq' : ''}">${esc(x.c)}</code>`).join('')}</div><span class="tagline">${note}</span></div>
+    <div class="csv-cols">${pickKey ? csvPickerHTML(pickKey, cols) : `<span class="csv-cols-h">Columns <span class="muted">(${cols.length}, <b>bold</b> = needs a value in every row)</span></span><div class="cols">${cols.map(x => `<code class="${x.req ? 'rq' : ''}">${esc(x.c)}</code>`).join('')}</div>`}<span class="tagline">${note}</span></div>
     <details data-csvopen="${esc(openKey)}"${openVal ? ' open' : ''}><summary>Paste or edit the CSV text</summary><textarea ${textAttr} rows="6" spellcheck="false" aria-label="CSV text">${esc(textVal)}</textarea></details>
     ${has ? `<div class="csv-res">${c.errors.map(e => `<div class="errbox">${esc(e)}</div>`).join('')}
       ${c.pending ? '<p class="muted">Checking states with Cato…</p>' : `<p><b>${c.rows.length}</b> row${c.rows.length === 1 ? '' : 's'} → <b>${c.rows.length * units}</b> resource${c.rows.length * units === 1 ? '' : 's'}. ${bad.length ? `<span class="st-bad">${bad.length} row${bad.length === 1 ? '' : 's'} need fixing.</span>` : c.rows.length ? '<span class="st-ok">All rows look complete.</span>' : ''}</p>
@@ -135,19 +167,17 @@ function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr,
 // Columns: terraform_name, then every field that isn't JSON. The form's values are the
 // defaults: a cell left empty keeps the form's value.
 Object.assign(S, { wInput: 'manual', wCsv: { text: '', name: '', check: null, open: false } });
+const STATE_NOTE = 'Needed when the country has states (e.g. US)';
 function singleCsvColumns(type) {
-  const cols = [{ c: 'terraform_name', req: true }];
+  const cols = [{ c: 'terraform_name', label: 'Terraform name', req: true, group: 'Basics' }];
   const fields = writeFields(type, S.wvalues).filter(f => f.type !== 'json' && f.type !== 'rows' && f.ph !== 'Set by Cato');
-  for (const f of [...fields.filter(f => f.req), ...fields.filter(f => !f.req)]) {
+  for (const f of fields) {
     const v = S.wvalues[f.k], has = v !== undefined && v !== '';
-    cols.push({ c: f.k, req: f.req && !has, ex: has ? v : '' });
+    cols.push({ c: f.k, label: f.label, req: f.req && !has, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: has ? 'Form value used when left empty' : '', ex: has ? v : '' });
   }
   return cols;
 }
-function singleCsvGen(type) {
-  const cols = singleCsvColumns(type);
-  return [cols.map(x => x.c).join(','), [S.wLabel || suggestLabel() || 'example_1', ...cols.slice(1).map(x => x.ex)].map(csvEsc).join(',')].join('\n') + '\n';
-}
+function singleCsvGen(type) { return csvFromCols(csvChosen('w:' + type, singleCsvColumns(type)), S.wLabel || suggestLabel() || 'example_1'); }
 function singleCsvCheck(type) {
   const C = S.wCsv, key = C.text + '|' + type + '|' + (S.lookGen || 0) + '|' + JSON.stringify(S.wvalues);
   if (C.check && C.check.key === key) return C.check;
@@ -176,8 +206,8 @@ function singleCsvCheck(type) {
 }
 function singleCsvHTML(type) {
   const C = S.wCsv, c = singleCsvCheck(type);
-  return csvBoxHTML({ has: !c.empty, name: C.name, cols: singleCsvColumns(type), check: c, units: 1, genAct: 'w-csv-gen', fileAttr: 'data-wcsvfile', textAttr: 'data-wcsvtext', textVal: C.text, openKey: 'single', openVal: C.open,
-    note: 'Each row becomes one resource. Values you fill in the form below are used for every row; a cell left empty keeps the form’s value. Leave optional columns empty, or delete them, to not set them.' });
+  return csvBoxHTML({ has: !c.empty, name: C.name, cols: singleCsvColumns(type), pickKey: 'w:' + type, check: c, units: 1, genAct: 'w-csv-gen', fileAttr: 'data-wcsvfile', textAttr: 'data-wcsvtext', textVal: C.text, openKey: 'single', openVal: C.open,
+    note: 'Your column choice is remembered for this resource. Each row becomes one resource. Values you fill in the form below are used for every row; a cell left empty keeps the form’s value.' });
 }
 async function sPlanCsv() {
   const type = S.wType, c = singleCsvCheck(type);
@@ -235,21 +265,18 @@ function templateRunHTML() {
 // CSV columns: run_name, then <resource>.<field> for what still needs a value, then the prefilled
 // fields (their template value is in the example row; leave a cell empty to keep it).
 function runCsvColumns(t) {
-  const cols = [{ c: 'run_name', req: true }];
+  const cols = [{ c: 'run_name', label: 'Run name', req: true, group: 'Every run' }];
   for (const it of t.items) {
-    const fields = writeFields(it.type, it.values), pre = it.values;
+    const fields = writeFields(it.type, it.values), pre = it.values, rname = CTFC_FIELDS.humanize(it.type.replace(/^cato_/, ''));
     for (const f of fields) {
-      if (f.type === 'json' || f.type === 'rows' || isLink(pre[f.k])) continue;
+      if (f.type === 'json' || f.type === 'rows' || f.ph === 'Set by Cato' || isLink(pre[f.k])) continue;
       const has = pre[f.k] !== undefined && pre[f.k] !== '';
-      if (f.req || has) cols.push({ c: `${it.label}.${f.k}`, req: f.req && !has, ex: has ? pre[f.k] : '' });
+      cols.push({ c: `${it.label}.${f.k}`, label: (f.group ? f.group + ' › ' : '') + f.label, req: f.req && !has, group: `${it.label} (${rname})`, note: f.src === 'state' ? STATE_NOTE : '', hint: has ? 'Template value used when left empty' : '', ex: has ? pre[f.k] : '' });
     }
   }
   return cols;
 }
-function runCsvGen(t) {
-  const cols = runCsvColumns(t);
-  return [cols.map(x => x.c).join(','), ['example_1', ...cols.slice(1).map(x => x.ex)].map(csvEsc).join(',')].join('\n') + '\n';
-}
+function runCsvGen(t) { return csvFromCols(csvChosen('tpl:' + t.id, runCsvColumns(t)), 'example_1'); }
 // Checks every CSV row against the template; returns rows ready to plan.
 function runCsvCheck(t) {
   const R = S.trun, key = R.csvText + '|' + (S.lookGen || 0) + '|' + JSON.stringify(R.values);
@@ -283,8 +310,8 @@ function runCsvCheck(t) {
 }
 function runCsvHTML(t) {
   const R = S.trun, c = runCsvCheck(t);
-  return csvBoxHTML({ has: !c.empty, name: R.csvName, cols: runCsvColumns(t), check: c, units: t.items.length, genAct: 'trun-csv-gen', fileAttr: 'data-truncsv', textAttr: 'data-truncsvtext', textVal: R.csvText, openKey: 'run', openVal: R.open_paste,
-    note: 'Every row becomes one deployment of the whole template. Leave a prefilled column empty to keep the template’s value. You can add a column for any other field as <code>resource.field</code>.' });
+  return csvBoxHTML({ has: !c.empty, name: R.csvName, cols: runCsvColumns(t), pickKey: 'tpl:' + t.id, check: c, units: t.items.length, genAct: 'trun-csv-gen', fileAttr: 'data-truncsv', textAttr: 'data-truncsvtext', textVal: R.csvText, openKey: 'run', openVal: R.open_paste,
+    note: 'Your column choice is remembered for this template. Every row becomes one deployment of the whole template. Leave a prefilled column empty to keep the template’s value.' });
 }
 // Turns "@link:<item>" into a Terraform reference to that item's resource in the same deployment.
 function resolveLinks(v, prefix, items) {

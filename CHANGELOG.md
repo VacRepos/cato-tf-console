@@ -2,6 +2,10 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.5 — 2026-12-11
+- Pick your CSV columns: every Generate CSV (Read queries, single resources in Write, and template runs) now lists the columns as tick boxes. Required columns are always included and locked; tick the optional ones you want. The CSV contains only those, and your choice is remembered for that query, resource or template.
+- Template run CSVs can now include any field of the template, not only the required and prefilled ones.
+
 ## 0.4.4 — 2026-12-11
 - Edit details on a saved key: switch it between read-only (View) and write (Edit), rename it, change its expiry or IP allowlist note. The key value stays as it is. Changes are recorded in History.
 

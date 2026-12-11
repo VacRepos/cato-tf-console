@@ -390,8 +390,15 @@ function parseCSV(t) {
   return rows.filter(r => r.some(c => c.trim() !== ''));
 }
 const csvEsc = v => { v = String(v ?? ''); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+// Read CSV columns: one per top-level option; a list option is one column holding JSON.
+function readCsvColumns(o) {
+  const cols = readFields(o).map(f => ({ c: f.k, label: f.label + (f.type === 'rows' ? ' (list, as JSON)' : ''), req: !!f.req, f, group: f.req ? 'Required' : f.group || 'Options' }));
+  const rank = x => x.req ? 0 : x.group === 'Options' ? 1 : 2;
+  return cols.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
+}
 function genReadCSV(o) {
-  const fs_ = readFields(o);
+  const fs_ = csvChosen('r:' + o.p, readCsvColumns(o)).map(x => x.f);
+  if (!fs_.length) return 'run\n1\n2\n';
   const ex = f => {
     const v = S.values[f.k]; if (v !== undefined && v !== '') return v;
     if (f.type === 'rows') { const r = CTFC_FIELDS.assemble([f], g => S.values[g.k] === undefined ? g.def : S.values[g.k]); const arr = r.vals[f.rel[0]]; return arr ? JSON.stringify(arr) : f.req ? '[]' : ''; }
@@ -412,9 +419,9 @@ function csvCheck(o) {
 function csvPanelHTML(o) {
   const c = csvCheck(o), has = !c.empty, fs_ = readFields(o);
   return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
-    ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Generate the CSV, fill in one row per query run, then upload it.</div>'}
+    ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Pick the columns you want, generate the CSV, fill in one row per query run, then upload it.</div>'}
     <div class="csv-btns"><button class="btn primary" data-act="csv-gen">⬇ Generate CSV</button><label class="btn" for="csvFile">⬆ Upload CSV<input type="file" id="csvFile" accept=".csv,text/csv" data-csvfile hidden></label><span class="csv-file">${has ? esc(S.csvName || 'pasted.csv') : 'No file yet'}</span>${has ? '<button class="btn ghost sm" data-act="csv-clear">Remove</button>' : ''}</div>
-    <div class="csv-cols"><span class="csv-cols-h">Columns <span class="muted">(${fs_.length}, <b>bold</b> = required)</span></span><div class="cols">${fs_.map(f => `<code class="${f.req ? 'rq' : ''}"${f.type === 'rows' ? ' title="A list: enter it as JSON, e.g. [{&quot;id&quot;:&quot;123&quot;}]"' : ''}>${esc(f.k)}${f.type === 'rows' ? ' (list)' : ''}</code>`).join('') || '<span class="muted">No columns. Each row just repeats the query.</span>'}</div></div>
+    <div class="csv-cols">${fs_.length ? (() => { const cols = readCsvColumns(o); (S.csvPickCols = S.csvPickCols || {})['r:' + o.p] = cols; return csvPickerHTML('r:' + o.p, cols); })() : '<span class="csv-cols-h">Columns</span><span class="muted">No columns. Each row just repeats the query.</span>'}<span class="tagline">Your column choice is remembered for this query. Each row is one run.</span></div>
     <details><summary>Paste or edit the CSV text</summary><textarea data-csvtext rows="6" spellcheck="false" aria-label="CSV text">${esc(S.csvText)}</textarea></details>
     <div id="csvResult">${csvResultHTML(o, c)}</div></div>`;
 }
