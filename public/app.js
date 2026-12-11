@@ -150,7 +150,7 @@ function keyCardHTML(k) {
         <div class="kc-cell"><span class="lbl">Added</span><span class="val">${fmtDate(k.created)}</span></div>
       </div>
       ${t ? `<p class="kc-test ${t.ok ? 'st-ok' : 'st-bad'}">${t.ok ? '✓ ' : '✕ '}${esc(t.message)}${t.at ? ` <span class="muted">(${fmtWhen(t.at)})</span>` : ''}</p>` : ''}
-      <div class="kc-acts"><button class="btn sm" data-act="test-key" data-id="${k.id}">${S.busyKey === k.id ? 'Testing…' : 'Test key'}</button><button class="btn ghost sm" data-act="replace-key" data-id="${k.id}">Replace value</button><button class="btn ghost sm" data-act="del-key" data-id="${k.id}">Remove</button></div>
+      <div class="kc-acts"><button class="btn sm" data-act="test-key" data-id="${k.id}">${S.busyKey === k.id ? 'Testing…' : 'Test key'}</button><button class="btn ghost sm" data-act="edit-key" data-id="${k.id}">Edit details</button><button class="btn ghost sm" data-act="replace-key" data-id="${k.id}">Replace value</button><button class="btn ghost sm" data-act="del-key" data-id="${k.id}">Remove</button></div>
     </div></article>`;
 }
 function accountsViewHTML() {
@@ -215,6 +215,17 @@ function keyModal(acctId, replaceId) {
     ${rk ? '' : `<div class="field"><label for="nk_ip">IP allowlist (as set in the CMA)</label><input id="nk_ip" type="text" class="mono" placeholder="Any, or e.g. 203.0.113.10/32"><div class="hint">For your reference. Setup → “Check my public IP” shows the address to allow.</div></div>`}
   </div><div id="m_err" class="err" role="alert"></div></div>
   <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn primary" data-act="m-save-key" data-acct="${a.id}" data-replace="${replaceId || ''}">${rk ? 'Replace value' : 'Save key'}</button><button class="btn" data-act="m-save-key" data-acct="${a.id}" data-replace="${replaceId || ''}" data-test="1">Save and test</button></div>`;
+}
+// Name, permission (read/write), expiry and IP note of a saved key. The value itself is changed with Replace value.
+function keyEditModal(k) {
+  return `<div class="modal-h"><h2>Edit “${esc(k.label)}”</h2><button class="btn ghost sm" data-act="m-close">Close</button></div>
+  <div class="modal-b"><div class="form-grid">
+    <div class="field"><label for="ek_label">Key name</label><input id="ek_label" type="text" value="${esc(k.label)}"></div>
+    <div class="field"><label for="ek_perm">Permission set in the CMA</label><select id="ek_perm"><option value="View"${k.perm !== 'Edit' ? ' selected' : ''}>View (read only)</option><option value="Edit"${k.perm === 'Edit' ? ' selected' : ''}>Edit (read + write)</option></select><div class="hint">Match what the key is in the CMA. Changing it here doesn't change the key in Cato: it tells the console whether to use it for Write.</div></div>
+    <div class="field"><label for="nk_exp">Expires</label><input id="nk_exp" type="date" value="${k.exp || ''}"${!k.exp ? ' disabled' : ''}><label class="switch nev"><input type="checkbox" id="nk_never" data-never${!k.exp ? ' checked' : ''}><span>Never expires</span></label></div>
+    <div class="field"><label for="ek_ip">IP allowlist (as set in the CMA)</label><input id="ek_ip" type="text" class="mono" value="${esc(k.ip || '')}" placeholder="Any, or e.g. 203.0.113.10/32"></div>
+  </div><p class="tagline">The key value stays as it is. To paste a new value, use Replace value.</p><div id="m_err" class="err" role="alert"></div></div>
+  <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn primary" data-act="m-edit-key" data-id="${k.id}">Save changes</button></div>`;
 }
 function confirmModal(title, text, act, attrs, danger, label) {
   return `<div class="modal-h"><h2>${title}</h2><button class="btn ghost sm" data-act="m-close">Close</button></div><div class="modal-b"><p class="m0">${text}</p></div><div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-act="${act}" ${attrs || ''}>${label || (danger ? 'Remove' : 'Confirm')}</button></div>`;
@@ -839,6 +850,18 @@ const ACT = {
   'del-acct': el => { const a = acct(el.dataset.id); openModal(confirmModal(`Remove ${esc(a.name)}?`, `This removes the account and its saved keys from this computer. Nothing changes in Cato.`, 'm-del-acct', `data-id="${a.id}"`, true)); return false; },
   'm-del-acct': async el => { try { await api('DELETE', '/api/accounts/' + el.dataset.id); closeModal(); await refreshState(); toast('Account removed'); } catch (e) { closeModal(); toast(e.message); } },
   'add-key': el => { openModal(keyModal(el.dataset.id)); return false; },
+  'edit-key': el => { openModal(keyEditModal(keyOf(el.dataset.id))); return false; },
+  'm-edit-key': async el => {
+    const g = id => ($(id) || {}).value || '', never = ($('nk_never') || {}).checked, exp = never ? null : g('nk_exp') || null;
+    if (!never && !exp) { $('m_err').textContent = 'Pick an expiry date or tick Never expires.'; return false; }
+    const old = keyOf(el.dataset.id);
+    try {
+      const k = await api('POST', `/api/keys/${el.dataset.id}/edit`, { label: g('ek_label'), perm: g('ek_perm'), exp, ip: g('ek_ip') });
+      closeModal(); await refreshState(); render();
+      const flipped = old && old.perm !== k.perm;
+      toast(flipped ? `“${k.label}” is now a ${k.perm === 'Edit' ? 'write (red)' : 'read-only (green)'} key.${k.perm !== 'Edit' && S.key === k.id && S.mode === 'write' ? ' Pick a write key to keep using Write.' : ''}` : `Saved “${k.label}”.`);
+    } catch (e) { $('m_err').textContent = e.message; return false; }
+  },
   'replace-key': el => { const k = keyOf(el.dataset.id); openModal(keyModal(k.acct, k.id)); return false; },
   'm-save-key': async el => {
     const g = id => ($(id) || {}).value || '';

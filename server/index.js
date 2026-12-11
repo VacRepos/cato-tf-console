@@ -102,6 +102,21 @@ route('POST', '/api/keys/:id/replace', (b, p) => {
   store.appendHistory({ acct: k.acct, mode: 'admin', what: `Key replaced: ${k.label} (now …${k.last4})`, ok: true });
   return publicKey(k);
 });
+// Change a key's details (not its value): name, permission, expiry, IP allowlist note.
+route('POST', '/api/keys/:id/edit', (b, p) => {
+  const ks = db.keys(), k = ks.find(x => x.id === p.id); if (!k) throw httpErr(404, 'Key not found.');
+  const label = b.label !== undefined ? String(b.label).trim() : k.label;
+  if (!label) throw httpErr(400, 'Name the key so you can tell keys apart.');
+  if (b.exp && !/^\d{4}-\d{2}-\d{2}$/.test(b.exp)) throw httpErr(400, 'Expiry must be a date, or choose Never.');
+  const before = k.perm, changes = [];
+  if (label !== k.label) { changes.push(`renamed from ${k.label}`); k.label = label; }
+  if (b.perm !== undefined) { const perm = b.perm === 'Edit' ? 'Edit' : 'View'; if (perm !== before) { changes.push(`now ${perm === 'Edit' ? 'write' : 'read-only'} (was ${before === 'Edit' ? 'write' : 'read-only'})`); k.perm = perm; } }
+  if (b.exp !== undefined && (b.exp || null) !== k.exp) { changes.push(`expiry ${b.exp || 'never'}`); k.exp = b.exp || null; }
+  if (b.ip !== undefined && String(b.ip).trim() !== (k.ip || '')) { changes.push('IP allowlist note updated'); k.ip = String(b.ip).trim(); }
+  db.saveKeys(ks);
+  if (changes.length) store.appendHistory({ acct: k.acct, mode: 'admin', what: `Key changed: ${k.label} (…${k.last4}): ${changes.join(', ')}`, ok: true });
+  return publicKey(k);
+});
 route('DELETE', '/api/keys/:id', (b, p) => {
   const ks = db.keys(), k = ks.find(x => x.id === p.id); if (!k) throw httpErr(404, 'Key not found.');
   db.saveKeys(ks.filter(x => x.id !== p.id));

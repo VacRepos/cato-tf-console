@@ -2,6 +2,9 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.4 — 2026-12-11
+- Edit details on a saved key: switch it between read-only (View) and write (Edit), rename it, change its expiry or IP allowlist note. The key value stays as it is. Changes are recorded in History.
+
 ## 0.4.3 — 2026-12-11
 - Updates no longer stop because start.sh was made runnable on a Mac (chmod +x). A permission change isn't treated as an edit.
 - If an update does stop because app files were edited, it now lists the files and the exact command to undo the edits.

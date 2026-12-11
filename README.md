@@ -57,6 +57,7 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
 - **Accounts and keys.**
   - Reseller and customer grouping, color-coded keys (green = read-only, red = write), keys that never expire, and Test key.
   - Key values are encrypted on save and can't be read back.
+  - **Edit details** switches a key between read-only and write, or renames it, without entering the value again.
 - **Read mode.**
   - All 163 queries from the Cato schema (catocli 3.3.0), with forms generated from the schema: every option is a box, dropdown, tick box or list with + Add. No JSON to type.
   - Sites are picked from a list loaded from Cato.

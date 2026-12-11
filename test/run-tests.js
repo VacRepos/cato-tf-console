@@ -184,6 +184,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
   });
   await t('deletes a template', async () => { assert.strictEqual((await api('DELETE', '/api/templates/' + tpl.id)).status, 200); assert.strictEqual((await api('GET', '/api/templates')).j.length, 0); });
   await t('history records reads, writes and key changes', async () => { const h = (await api('GET', '/api/history')).j; assert.ok(h.some(x => x.mode === 'write' && /Create cato_socket_site.lab_branch/.test(x.what))); assert.ok(h.some(x => x.mode === 'read')); assert.ok(h.some(x => /Key added/.test(x.what))); assert.ok(!JSON.stringify(h).includes('LABWRITEKEY')); });
+  await t('a key can be switched between read-only and write, and renamed', async () => {
+    let r = await api('POST', `/api/keys/${readKey.id}/edit`, { perm: 'Edit', label: 'lab-read-now-write' }); assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.j.perm, 'Edit'); assert.strictEqual(r.j.label, 'lab-read-now-write'); assert.strictEqual(r.j.last4, 'abcd'); assert.ok(!('enc' in r.j), 'value never returned');
+    const h = (await api('GET', '/api/history')).j; assert.ok(JSON.stringify(h).includes('now write (was read-only)'));
+    r = await api('POST', `/api/keys/${readKey.id}/edit`, { perm: 'View', label: 'lab-read' }); assert.strictEqual(r.j.perm, 'View');
+    assert.strictEqual((await api('POST', `/api/keys/${readKey.id}/edit`, { label: '  ' })).status, 400);
+    assert.strictEqual((await api('POST', '/api/keys/k_nope/edit', { perm: 'Edit' })).status, 404);
+    const t2 = await api('POST', `/api/keys/${readKey.id}/test`, {}); assert.ok(t2.j.ok, 'the key value still works after editing');
+  });
   await t('replacing a key value updates last 4', async () => { const r = await api('POST', `/api/keys/${readKey.id}/replace`, { secret: 'LABREADKEY-0000000000-abcd' }); assert.strictEqual(r.j.last4, 'abcd'); });
   await t('cannot remove an account that still has a parent relationship', async () => { assert.strictEqual((await api('DELETE', '/api/accounts/9000')).status, 400); });
 
