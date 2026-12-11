@@ -2,6 +2,10 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.10 — 2026-12-11
+- Templates that create a site: adding a resource that needs a Site ID links it to that site automatically. For existing templates, the run page offers “Link them to site” in one click.
+- Network range: Routed ranges now require a Gateway (next hop) and VLAN ranges a VLAN ID; settings that don't apply to the chosen range type are hidden and not sent.
+
 ## 0.4.9 — 2026-12-11
 - Excel with dropdowns: next to every Generate CSV there's now an Excel file. Every column with a fixed list from Cato has a dropdown (socket models, site types, countries, states, time zones, LAN destination types, range types, ports, your sites…), selecting a cell shows what to enter, and a Help sheet explains every column. Upload the .xlsx straight back; CSV still works.
 - Sites in a CSV or Excel file are picked as “Name (ID)” from the dropdown, or typed as an ID or exact name. They are never filled in for you.

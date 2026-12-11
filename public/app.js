@@ -302,6 +302,8 @@ function setChoice(form, k, v) {
     if (v) ensureLookup('countryState', 'country', v);
     return true;
   }
+  // Other fields depend on these: the range type decides which settings apply, the site lists its LAN interfaces.
+  if (/(^|\.)(range_type|site_id)$/.test(k)) return true;
   return false;
 }
 function pickerField(pk) { const i = pk.indexOf('|'), form = formOf(pk.slice(0, i)), k = pk.slice(i + 1); return form ? { form, f: allFields(formFields(form)).find(f => f.k === k) } : {}; }
@@ -351,7 +353,7 @@ function fieldHTML(f, v, scope, err, form) {
   if (f.type === 'rows') return rowsHTML(f, scope, err, form);
   const wide = f.type === 'json' || f.type === 'lines' || f.type === 'multi' || f.wide ? ' wide' : '';
   const desc = f.help ? String(f.help).replace(/\s+/g, ' ').slice(0, 260) : '';
-  const help = f.entry ? f.entry + (desc && !/^(site |network range |)?(name|description|id)$/i.test(desc) ? ' ' + desc : '') : desc;
+  const help0 = f.entry ? f.entry + (desc && !/^(site |network range |)?(name|description|id)$/i.test(desc) ? ' ' + desc : '') : desc, help = f.whenNote ? f.whenNote + '. ' + help0 : help0;
   const reqTag = (f.pre ? '<span class="pre-tag" title="Prefilled by the template. You can still change it.">Prefilled</span>' : '') + (f.req ? '<span class="req">Required</span>' : f.reqInGroup && f.group ? '<span class="req soft">Required with this group</span>' : '');
   return `<div class="field${wide}${err ? ' has-err' : ''}${f.pre ? ' is-pre' : ''}"><label for="${esc(fieldId(f, scope, form))}${f.links && f.links.length ? '_link' : ''}">${esc(f.label)}${f.unit ? ` <span class="unit">(${esc(f.unit)})</span>` : ''}${reqTag}</label>${fieldControl(f, v, scope, form)}${err ? `<div class="err">${esc(err)}</div>` : help ? `<div class="hint">${esc(help)}</div>` : ''}</div>`;
 }

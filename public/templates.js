@@ -235,7 +235,7 @@ function singleCsvColumns(type) {
   const fields = writeFields(type, S.wvalues).filter(f => f.type !== 'json' && f.type !== 'rows' && f.ph !== 'Set by Cato');
   for (const f of fields) {
     const v = S.wvalues[f.k], has = v !== undefined && v !== '';
-    cols.push({ f, c: f.k, label: f.label, req: f.req && !has, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Form value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? v : f.src === 'ref' ? refExample(f) : '' });
+    cols.push({ f, c: f.k, label: f.label, req: f.req && !has, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : f.whenNote || '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Form value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? v : f.src === 'ref' ? refExample(f) : '' });
   }
   return cols;
 }
@@ -295,6 +295,13 @@ function startRun(tplId) {
   S.trun = { tplId, name: '', values: {}, other: {}, errs: {}, input: 'manual', csvText: '', csvName: '', check: null };
   for (const it of t.items) { S.trun.values[it.label] = clone(it.values); S.trun.other[it.label] = {}; }
 }
+// A template that creates a site: other items' Site ID normally means "that site". Linking it
+// fills it in on every run (and keeps it out of the CSV). Only when the template has one site.
+const SITE_TYPES = ['cato_socket_site', 'cato_ipsec_site'];
+const hasSiteId = type => !!(S.schema && S.schema.resources[type] && S.schema.resources[type].block.attributes && S.schema.resources[type].block.attributes.site_id);
+function siteItemOf(items) { const s = items.filter(i => SITE_TYPES.includes(i.type)); return s.length === 1 ? s[0] : null; }
+function unlinkedSiteItems(items) { const site = siteItemOf(items); return site ? items.filter(i => i !== site && hasSiteId(i.type) && !String(i.values.site_id || '').trim()) : []; }
+function autoLinkSites(items) { const site = siteItemOf(items), list = unlinkedSiteItems(items); for (const i of list) i.values.site_id = '@link:' + site.label; return list.length; }
 function runFieldsOf(it) {
   const form = formOf('run:' + it.label), fields = formFields(form);
   for (const f of fields) { const pv = it.values[f.k]; f.pre = pv !== undefined && pv !== ''; }
@@ -308,7 +315,8 @@ function templateRunHTML() {
     ${list.length ? list.map(x => `<button class="cat-item" data-act="trun-pick" data-id="${x.id}" aria-current="${!!t && t.id === x.id}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${x.items.map(i => esc(i.label)).join(' · ')}</span></button>`).join('') : '<p class="muted">No templates yet.</p>'}
     <button class="btn ghost sm" data-act="view" data-v="templates" style="margin-top:10px">Manage templates</button></section>`;
   if (!t) return `${pick}<section class="pane form"><div class="empty">${list.length ? 'Pick a template on the left to run it.' : 'Create a template first under Templates.'}</div></section><section class="pane out" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section>`;
-  const R = S.trun, csv = R.input === 'csv';
+  const R = S.trun, csv = R.input === 'csv', unl = unlinkedSiteItems(t.items), siteIt = siteItemOf(t.items);
+  const linkCallout = unl.length ? `<div class="callout"><b>${unl.map(i => esc(i.label)).join(', ')} ${unl.length === 1 ? 'isn’t' : 'aren’t'} attached to the site this template creates.</b><p>So each run asks for ${unl.length === 1 ? 'its' : 'their'} Site ID. If ${unl.length === 1 ? 'it belongs' : 'they belong'} on the new site (${esc(siteIt.label)}), link ${unl.length === 1 ? 'it' : 'them'} and the Site ID is filled in on every run.</p><div class="btn-row"><button class="btn primary" data-act="tpl-autolink">Link ${unl.length === 1 ? 'it' : 'them'} to ${esc(siteIt.label)}</button></div></div>` : '';
   const items = t.items.map(it => {
     wantLookups(R.values[it.label]);
     const { form, fields } = runFieldsOf(it), errs = R.errs[it.label] || {};
@@ -321,6 +329,7 @@ function templateRunHTML() {
   }).join('');
   const body = `<section class="pane form" aria-label="Run values"><div class="pane-h"><div><div class="eyebrow">Template</div><h2>${esc(t.name)}</h2></div><button class="btn ghost sm" data-act="tpl-open" data-id="${t.id}">Edit template</button></div>
     ${t.description ? `<p class="tagline">${esc(t.description)}</p>` : ''}
+    ${linkCallout}
     <div class="form-tools"><div class="inmode" role="group" aria-label="How values are entered"><span class="inmode-l">Values from</span><button data-act="trun-input" data-v="manual" aria-pressed="${!csv}">Manual form</button><button data-act="trun-input" data-v="csv" aria-pressed="${csv}">CSV file</button></div></div>
     ${csv ? runCsvHTML(t) : `<div class="form-grid"><div class="field${R.errs._name ? ' has-err' : ''}"><label for="trun_name">Run name<span class="req">Required</span></label><input id="trun_name" data-trunname type="text" class="mono" value="${esc(R.name)}" placeholder="e.g. br_chicago" autocomplete="off" spellcheck="false">${R.errs._name ? `<div class="err">${esc(R.errs._name)}</div>` : '<div class="hint">Names this deployment and its resources: each one becomes <code>&lt;run name&gt;_&lt;resource&gt;</code>.</div>'}</div></div>`}
     ${csv ? `<details class="more" data-ro="defaults"${R.open_defaults ? ' open' : ''}><summary>Values for every row (template values; CSV columns override them)</summary>${items}</details>` : items}
@@ -337,7 +346,7 @@ function runCsvColumns(t) {
     for (const f of fields) {
       if (f.type === 'json' || f.type === 'rows' || f.ph === 'Set by Cato' || isLink(pre[f.k])) continue;
       const has = pre[f.k] !== undefined && pre[f.k] !== '';
-      cols.push({ f, c: `${it.label}.${f.k}`, label: f.label, req: f.req && !has, section: `${it.label} · ${rname}`, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Template value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? pre[f.k] : f.src === 'ref' ? refExample(f) : '' });
+      cols.push({ f, c: `${it.label}.${f.k}`, label: f.label, req: f.req && !has, section: `${it.label} · ${rname}`, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : f.whenNote || '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Template value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? pre[f.k] : f.src === 'ref' ? refExample(f) : '' });
     }
   }
   return cols;
@@ -367,7 +376,7 @@ function runCsvCheck(t) {
       if (csvLookupsPending(values)) out.pending = true;
       const typed = { ...values }, rr = resolveCsvRefs(it.type, values, it.label + '.'); if (rr.pending) out.pending = true; errs.push(...rr.errs);
       const fl = writeFields(it.type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
-      for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}`);
+      for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}` + (k === 'site_id' && siteItemOf(t.items) ? ` (for the new site, use “Link them to ${siteItemOf(t.items).label}” above)` : ''));
       errs.push(...csvValueErrors(fl, values, it.label + '.'));
       const tg = rowTargets(it.type, values, typed, it.label + ' › '); targets.refs.push(...tg.refs); targets.ports.push(...tg.ports);
       return { type: it.type, item: it.label, vals: res.vals };
@@ -485,12 +494,22 @@ Object.assign(ACT, {
   'tm-create': async () => {
     if (!TM.name.trim()) { toast('Give the template a name.'); const n = $('tm_name'); if (n) n.focus(); return false; }
     const items = []; for (const t of TM.sel) items.push({ label: itemLabelFor(t, items.map(i => i.label)), type: t, values: {} });
+    await loadSchema(); autoLinkSites(items);
     const saved = await api('POST', '/api/templates', { name: TM.name.trim(), description: TM.desc.trim(), items });
     closeModal(); await loadTemplates(); S.tpl = clone(saved); S.tplDirty = false; S.tplOpen = {}; S.view = 'templates'; toast(`Created ${saved.name}. Now prefill the values that stay the same.`);
   },
-  'tm-add': () => {
+  'tm-add': async () => {
     for (const t of TM.sel) S.tpl.items.push({ label: itemLabelFor(t, S.tpl.items.map(i => i.label)), type: t, values: {} });
-    closeModal(); S.tplDirty = true;
+    await loadSchema(); const n = autoLinkSites(S.tpl.items);
+    closeModal(); S.tplDirty = true; if (n) toast(`Site ID linked to ${siteItemOf(S.tpl.items).label}, the site this template creates. You can change it.`);
+  },
+  'tpl-autolink': async () => {
+    const t = clone(runTpl()); if (!t) return false;
+    const n = autoLinkSites(t.items); if (!n) return false;
+    await api('POST', '/api/templates', { id: t.id, name: t.name, description: t.description, items: t.items.map(i => ({ label: i.label, type: i.type, values: Object.fromEntries(Object.entries(i.values).filter(([, v]) => v !== '' && v != null)) })) });
+    const input = S.trun.input, text = S.trun.csvText, name = S.trun.csvName;
+    await loadTemplates(); startRun(t.id); Object.assign(S.trun, { input, csvText: text, csvName: name, check: null });
+    toast(`Linked Site ID on ${n} resource${n === 1 ? '' : 's'} to ${siteItemOf(t.items).label}. Empty Site ID cells in your file now use the link, and new CSV or Excel files leave those columns out.`);
   },
   'tpl-open': async el => { if (!S.templates) await loadTemplates(); const t = tplById(el.dataset.id); if (!t) return; S.tpl = clone(t); S.tplDirty = false; S.tplOpen = {}; S.view = 'templates'; },
   'tpl-back': () => { if (S.tplDirty && !window.confirm('Leave without saving your changes to this template?')) return false; S.tpl = null; S.tplDirty = false; },

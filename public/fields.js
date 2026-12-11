@@ -226,6 +226,28 @@
       return { ...base, type: 'json', ph: JSON.stringify(placeholderFor(t), null, 2) };
     }
     walkAttrs(block.attributes, block.block_types, [], o.group || '', true);
+    return depth === 0 && WHEN[resource] ? applyWhen(WHEN[resource], out, values, kpre) : out;
+  }
+
+  // Settings that depend on another setting's value, which the provider schema can't express.
+  // need: required for that value. only: shown only for those values (hidden, and not sent, otherwise).
+  const WHEN = {
+    cato_network_range: { on: 'range_type', label: 'Range type',
+      need: { Routed: ['gateway'], VLAN: ['vlan'] },
+      only: { gateway: ['Routed'], internet_only: ['Routed'], vlan: ['VLAN'], 'dhcp_settings.': ['Native', 'VLAN'] } }
+  };
+  function applyWhen(w, fields, values, kpre) {
+    const pre = kpre ? kpre + '.' : '', v = String(values[pre + w.on] ?? '').trim(), known = v && !v.startsWith('@link:');
+    const onlyFor = k => { for (const [p, list] of Object.entries(w.only)) if (k === p || (p.endsWith('.') && k.startsWith(p))) return list; return null; };
+    const needFor = k => Object.entries(w.need).filter(([, ks]) => ks.includes(k)).map(([val]) => val);
+    const out = [];
+    for (const f of fields) {
+      const rel = f.rel ? f.rel.join('.') : f.k.slice(pre.length), only = onlyFor(rel), need = needFor(rel);
+      if (known && only && !only.includes(v)) continue;                       // not used for this type
+      if (known && need.includes(v)) { out.push({ ...f, req: true, reqInGroup: true, whenNote: `Required for ${v} ranges` }); continue; }
+      if (!known && (need.length || only)) { out.push({ ...f, whenNote: need.length ? `Required when ${w.label} is ${need.join(' or ')}` : `Only used when ${w.label} is ${only.join(' or ')}` }); continue; }
+      out.push(f);
+    }
     return out;
   }
 

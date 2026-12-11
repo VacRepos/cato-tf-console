@@ -109,5 +109,15 @@ t('site and host ID boxes become live lists from Cato', () => {
   if (!calls.includes('entity:site')) throw new Error('site list not asked for');
 });
 
+t('network range: Routed needs a gateway, VLAN a VLAN ID, and settings for other types are not sent', () => {
+  const vals = v => ({ name: 'a', range_type: v, site_id: '1', subnet: '10.0.0.0/24' });
+  const run = (v, extra) => { const x = { ...vals(v), ...(extra || {}) }; return F.assemble(writeForm('cato_network_range', x), f => x[f.k]); };
+  eq(run('Routed').errs, { gateway: 'Required' });
+  eq(run('Routed', { gateway: '10.0.0.1' }).errs, {});
+  eq(run('VLAN').errs, { vlan: 'Required' });
+  eq(run('Direct', { gateway: '10.0.0.1', vlan: '5' }).vals, vals('Direct'), 'gateway and VLAN are dropped for Direct');
+  const g = writeForm('cato_network_range', {}).find(f => f.k === 'gateway');
+  eq([g.req, g.whenNote], [false, 'Required when Range type is Routed']);
+});
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
