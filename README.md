@@ -1,22 +1,38 @@
-# Cato TF Console 0.1.0
+# Cato TF Console
 
 A local web console for Cato Networks:
 - **Read mode:** runs any of the 163 queries in the Cato GraphQL API, straight from your computer.
-- **Write mode:** creates and destroys Cato resources with Terraform, with a plan you approve first.
+- **Write mode:** creates, changes and destroys Cato resources with Terraform, with a plan you approve first. One at a time, from a CSV, or from templates.
 
 It runs only on your computer (`127.0.0.1`). There is no cloud service, and nothing to `npm install`.
 
-## Quick start (Windows)
+## Install
 
-1. Install **Node.js 20 or newer** from https://nodejs.org (the LTS version is fine).
-2. Unzip this folder somewhere you keep tools, for example `C:\Tools\cato-tf-console`.
-3. Double-click **`setup.bat`** once. It downloads Terraform 1.6.6 into the console's own `bin` folder and checks it against HashiCorp's published checksum. Read mode works without this step.
-4. Double-click **`start.bat`**. Your browser opens `http://127.0.0.1:8740`.
-5. Add your lab account and its keys, then press **Test key**.
+You need **Node.js 20 or newer** (https://nodejs.org, the LTS version is fine). Then get the console one of two ways:
 
-To stop the console, close the `start.bat` window (or press Ctrl+C in it).
+- **Download (no Git needed):** on the GitHub page, press **Code → Download ZIP** and unzip it somewhere you keep tools, for example `C:\Tools\cato-tf-console`.
+- **With Git:** `gh repo clone VacRepos/cato-tf-console` (or `git clone https://github.com/VacRepos/cato-tf-console`).
 
-macOS / Linux: run `./setup.sh` once, then `./start.sh`.
+Then, in that folder:
+
+| | Windows | macOS / Linux (Terminal) |
+|---|---|---|
+| Once: download Terraform | double-click `setup.bat` | `bash setup.sh` |
+| Every time: start | double-click `start.bat` | `bash start.sh` |
+
+Your browser opens `http://127.0.0.1:8740`. Add your account and its keys, then press **Test key**. To stop the console, close the start window or press Ctrl+C in it.
+
+`setup` downloads Terraform 1.6.6 into the console's own `bin` folder and checks it against HashiCorp's published checksum. Read mode works without it.
+
+## Updates
+
+The console checks GitHub when it starts and every 6 hours. When there's a newer version, a bar under the top bar says **Update available**, with **What's new** and **Update now**. Updating:
+- **Git copy:** runs `git pull`. It refuses if you've edited the app's files, so nothing of yours is overwritten.
+- **Downloaded copy:** downloads the new version from GitHub and replaces the files that changed.
+
+Then the console restarts and the page reloads. Your accounts, keys, templates and Terraform state are never touched: they live in the data folder, not the app folder. Turn automatic checks off, or check now, under **Setup → Updates**.
+
+If the GitHub repository is private, updates need a GitHub sign-in with access to it: run `gh auth login` once, or set a `GITHUB_TOKEN`.
 
 ## First run with a lab account
 
@@ -30,9 +46,9 @@ macOS / Linux: run `./setup.sh` once, then `./start.sh`.
 4. **Try Read.** On the **Run** page, pick **Entity Lookup**, set Type to `site`, then press **Run query**.
 5. **Try Write.** Switch the top bar to **Write**. The first time, press **Load provider schema**: the console downloads the Cato provider and builds every form from it. Pick a resource, fill in the required fields, press **Run plan**, read the plan, then press **Approve and apply**.
 
-   Use **Managed here → Destroy…** to clean up anything you created.
+   Use **States → Destroy…** to clean up anything you created.
 
-## What's in 0.1.0
+## What's in it
 
 - **Accounts and keys.**
   - Reseller and customer grouping, color-coded keys (green = read-only, red = write), keys that never expire, and Test key.
@@ -47,6 +63,7 @@ macOS / Linux: run `./setup.sh` once, then `./start.sh`.
   - Dropdowns for every value with a known list (from the Cato API), searchable country/state/time zone pickers with starred countries, and a clear prompt for typed values (bandwidth in Mbps, CIDR, IPs).
   - Plan, approve, apply. A warning if a plan changes anything you didn't ask for.
   - Production accounts need the account name typed before an apply.
+- **CSV in Write mode.** Switch **Values from** to **CSV file**, press **Generate CSV**, fill one row per resource, upload it, then plan and apply all rows together. Rows are checked first, including dropdown values like site type and state.
 - **Templates.** Pick resources with check boxes, prefill the values that stay the same, and link ID fields to another resource in the same template (e.g. a static host on the site the template creates). Shared by all accounts.
 - **Template runs.** Run a template from Write mode by hand, or once per CSV row (Generate CSV gives the columns). Everything is planned and applied together as one deployment.
 - **States.** Everything in each account's Terraform state, grouped by deployment, with Cato IDs. Edit a resource's settings, destroy one resource or a whole deployment.
@@ -93,6 +110,7 @@ To use a different folder, set the `CTFC_DATA_DIR` environment variable before s
 
 - **"Port 8740 is in use"**: the console is probably already running. Close the other window, or set `CTFC_PORT`.
 - **`setup.bat` can't download Terraform**: download `terraform_1.6.6_windows_amd64.zip` from https://releases.hashicorp.com/terraform/1.6.6/ yourself and put `terraform.exe` in the `bin` folder. Or point to an existing terraform.exe under **Setup**.
+- **"Couldn't check for updates"** under Setup: the console must reach `api.github.com`. If the repository is private, run `gh auth login` once.
 - **"Load provider schema" fails**: Terraform must reach `registry.terraform.io`. Behind a proxy, set `HTTPS_PROXY` before running `start.bat`.
 - **Key test says "Unauthorized"**, check three things:
   - the key value

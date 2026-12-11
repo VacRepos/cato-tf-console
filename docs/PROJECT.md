@@ -49,6 +49,8 @@ test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm 
   - done: write templates (shared by all accounts), prefilled values, links between resources (`@link:<item>` becomes `${type.<run>_<item>.id}`)
   - done: template runs by hand or one deployment per CSV row, planned and applied together (`dep_<name>.tf.json`)
   - done: States page per account (reads terraform.tfstate), edit a resource in place, destroy a resource or a deployment
+  - done: CSV for single resources in Write mode (one deployment, rows checked incl. dropdown values)
+  - done (0.2.0): in-app updates from GitHub. server/update.js checks main's package.json + CHANGELOG.md; applies with git pull (git installs) or the main tarball (ZIP installs); server/run.js restarts on exit 75. Bump package.json version and add a CHANGELOG.md section with every release.
   - next: read templates; "add row" editor for lists of objects; CSV for single resources
 - **0.3:**
   - import existing accounts using catocli export/import, bundled with an embedded Python

@@ -313,7 +313,7 @@ function stateView({ account }) {
   const groups = cfgFiles(dir).sort().map(f => {
     const addrs = addressesIn(path.join(dir, f)), m = metas[f] || {};
     const items = addrs.map(a => { seen.add(a); const r = byAddr[a]; return r ? { ...r, status: r.tainted ? 'tainted' : 'ok' } : { address: a, type: a.split('.')[0], label: a.split('.').slice(1).join('.'), id: '', name: '', status: 'not-in-state' }; });
-    return { file: f, kind: f.startsWith('dep_') ? 'deployment' : 'single', name: m.name || f.replace(/^(dep|res)_|\.tf\.json$/g, ''), template: m.templateName || null, rows: m.rows || null, created: m.created || null, resources: items };
+    return { file: f, kind: f.startsWith('dep_') ? 'deployment' : 'single', name: m.name || f.replace(/^(dep|res)_|\.tf\.json$/g, ''), template: m.templateName || null, source: m.source || (m.templateName ? 'template' : null), rows: m.rows || null, created: m.created || null, resources: items };
   });
   const unmanaged = st.resources.filter(r => !seen.has(r.address)).map(r => ({ ...r, status: 'no-config' }));
   return { groups, unmanaged, total: st.resources.length, updated: st.updated, pending: pendingMeta(dir), folder: dir };

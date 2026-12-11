@@ -14,7 +14,8 @@ const PORT = Number(process.env.CTFC_PORT || 8740);
 const HOST = '127.0.0.1';
 const PUBLIC = path.join(__dirname, '..', 'public');
 const SESSION = crypto.randomBytes(24).toString('hex');
-const VERSION = '0.1.0';
+const VERSION = require('../package.json').version;
+const update = require('./update');
 const TODAY = () => new Date().toISOString().slice(0, 10);
 
 // ---------- data ----------
@@ -138,7 +139,7 @@ route('POST', '/api/tf/plan', async b => {
 });
 route('POST', '/api/tf/plan-run', async b => {
   const ctx = resolve(b.acct, b.key, true);
-  const r = await tf.planDeployment({ account: ctx.account, url: ctx.url, token: ctx.token, name: b.name, resources: b.resources, meta: b.meta && typeof b.meta === 'object' ? { template: String(b.meta.template || ''), templateName: String(b.meta.templateName || ''), rows: Number(b.meta.rows) || null } : null });
+  const r = await tf.planDeployment({ account: ctx.account, url: ctx.url, token: ctx.token, name: b.name, resources: b.resources, meta: b.meta && typeof b.meta === 'object' ? { template: String(b.meta.template || ''), templateName: String(b.meta.templateName || '').slice(0, 120), rows: Number(b.meta.rows) || null, source: b.meta.source === 'csv' ? 'csv' : 'template' } : null });
   if (!r.ok) store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan run ${b.name}`, result: `Failed at ${r.step}`, ok: false });
   return r;
 });
@@ -209,9 +210,19 @@ route('POST', '/api/settings', b => {
   const s = store.readJSON('settings.json', {});
   if (b.tfPath !== undefined) { if (b.tfPath && !fs.existsSync(b.tfPath)) throw httpErr(400, 'No file at that path.'); s.tfPath = b.tfPath; }
   if (b.providerVersion !== undefined) s.providerVersion = String(b.providerVersion).trim() || undefined;
+  if (b.updateCheck !== undefined) s.updateCheck = !!b.updateCheck;
+  if (b.updateSkip !== undefined) s.updateSkip = String(b.updateSkip || '') || undefined;
   if (b.favCountries !== undefined) s.favCountries = (Array.isArray(b.favCountries) ? b.favCountries : []).map(String).filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 50);
   store.writeJSON('settings.json', s);
   return { ok: true, settings: s, terraform: tf.tfVersion() };
+});
+route('GET', '/api/update', () => ({ ...update.status(), auto: store.readJSON('settings.json', {}).updateCheck !== false }));
+route('POST', '/api/update/check', () => update.check());
+route('POST', '/api/update/apply', async () => {
+  const r = await update.apply();
+  store.appendHistory({ acct: null, mode: 'setup', what: `Update ${r.from} → ${r.to}`, result: 'Installed, restarting', ok: true });
+  setTimeout(() => process.exit(update.RESTART_CODE), 600);
+  return { ...r, restarting: true };
 });
 route('GET', '/api/history', () => store.readHistory(500));
 route('GET', '/api/public-ip', async () => {
@@ -266,6 +277,7 @@ function cleanupStalePlans() {
 if (require.main === module) {
   try { secrets.loadMaster(); } catch (e) { console.error('Could not open the key store:', e.message); process.exit(1); }
   cleanupStalePlans();
+  if (!process.env.CTFC_NO_UPDATE_CHECK) update.schedule(() => store.readJSON('settings.json', {}).updateCheck !== false);
   server.listen(PORT, HOST, () => {
     const u = `http://127.0.0.1:${PORT}/`;
     console.log(`\n  Cato TF Console ${VERSION}\n  Open: ${u}\n  Data: ${store.DATA_DIR}\n  Keys: encrypted (${secrets.method()})\n  Terraform: ${(t => t.found ? t.version + ' at ' + t.path : 'not found - run setup.bat')(tf.tfVersion())}\n  Press Ctrl+C to stop.\n`);

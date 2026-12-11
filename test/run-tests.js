@@ -14,7 +14,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
 (async () => {
   const m = await mock.start(MOCK);
   fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ tfPath: path.join(__dirname, 'fake-terraform.js') }));
-  const app = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], { env: { ...process.env, CTFC_DATA_DIR: DATA, CTFC_PORT: String(PORT), CTFC_NO_BROWSER: '1', CTFC_API_OVERRIDE: `http://127.0.0.1:${MOCK}/api/v1/graphql2` }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const app = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], { env: { ...process.env, CTFC_DATA_DIR: DATA, CTFC_PORT: String(PORT), CTFC_NO_BROWSER: '1', CTFC_NO_UPDATE_CHECK: '1', CTFC_API_OVERRIDE: `http://127.0.0.1:${MOCK}/api/v1/graphql2` }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; app.stdout.on('data', d => log += d); app.stderr.on('data', d => log += d);
   await new Promise(r => setTimeout(r, 900));
   const base = `http://127.0.0.1:${PORT}`;
@@ -166,6 +166,21 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
       const a = (await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j; assert.ok(a.ok);
     }
     const st = (await api('POST', '/api/tf/state', { acct: '12345' })).j; assert.ok(!st.groups.some(g => g.kind === 'deployment')); assert.ok(!st.unmanaged.length);
+  });
+  await t('a CSV of single resources is one deployment marked as CSV', async () => {
+    const res = ['c1', 'c2'].map(n => ({ type: 'cato_socket_site', label: n, values: { name: n, site_type: 'BRANCH', connection_type: 'SOCKET_X1500', native_range: { native_network_range: '10.90.0.0/24', local_ip: '10.90.0.1' } } }));
+    const p = (await api('POST', '/api/tf/plan-run', { acct: '12345', key: writeKey.id, name: 'csv_socket_site_1', resources: res, meta: { source: 'csv', templateName: 'Socket site', rows: 2 } })).j;
+    assert.ok(p.ok); assert.strictEqual(p.summary.counts.create, 2);
+    assert.ok((await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j.ok);
+    const g = (await api('POST', '/api/tf/state', { acct: '12345' })).j.groups.find(x => x.file === 'dep_csv_socket_site_1.tf.json');
+    assert.strictEqual(g.source, 'csv'); assert.strictEqual(g.rows, 2); assert.deepStrictEqual(g.resources.map(r => r.address).sort(), ['cato_socket_site.c1', 'cato_socket_site.c2']);
+    const d = (await api('POST', '/api/tf/plan-destroy', { acct: '12345', key: writeKey.id, file: g.file })).j; assert.ok(d.ok);
+    assert.ok((await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: d.runId, confirm: 'My Lab' })).j.ok);
+  });
+  await t('update status and settings', async () => {
+    const u = (await api('GET', '/api/update')).j; assert.strictEqual(u.current, require('../package.json').version); assert.strictEqual(u.repo.slug, 'VacRepos/cato-tf-console'); assert.strictEqual(u.auto, true);
+    const s = (await api('POST', '/api/settings', { updateCheck: false, updateSkip: '9.9.9' })).j.settings; assert.strictEqual(s.updateCheck, false); assert.strictEqual(s.updateSkip, '9.9.9');
+    assert.strictEqual((await api('GET', '/api/update')).j.auto, false);
   });
   await t('deletes a template', async () => { assert.strictEqual((await api('DELETE', '/api/templates/' + tpl.id)).status, 200); assert.strictEqual((await api('GET', '/api/templates')).j.length, 0); });
   await t('history records reads, writes and key changes', async () => { const h = (await api('GET', '/api/history')).j; assert.ok(h.some(x => x.mode === 'write' && /Create cato_socket_site.lab_branch/.test(x.what))); assert.ok(h.some(x => x.mode === 'read')); assert.ok(h.some(x => /Key added/.test(x.what))); assert.ok(!JSON.stringify(h).includes('LABWRITEKEY')); });

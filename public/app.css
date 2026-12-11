@@ -433,7 +433,7 @@ textarea.json{min-height:90px;margin-top:0}
 /* ===== layout ===== */
 
 body.m-write{--accent-text:#fca5a5}
-.app{height:100%;display:grid;grid-template-rows:auto 1fr}
+.app{height:100%;display:grid;grid-template-rows:auto auto 1fr}
 .shell{display:grid;grid-template-columns:220px 1fr;min-height:0}
 .rail{border-right:1px solid var(--line);padding:16px 10px;display:flex;flex-direction:column;gap:2px;background:var(--surface);min-height:0}
 .brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;margin-bottom:8px;border-bottom:1px solid var(--line)}
@@ -590,3 +590,17 @@ body.m-write{--accent-text:#fca5a5}
 .st-tbl td.act{width:1%}
 .st-tbl td.act .btn{display:block;width:100%;text-align:center}
 .st-tbl td.act .btn+.btn{margin:4px 0 0}
+
+/* Update bar (neutral, so it never looks like the read/write colours) */
+.updbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 20px;background:var(--surface-2);border-bottom:1px solid var(--line);font-size:14px}
+.updbar .upd-sub{color:var(--ink-2)}
+.updbar .upd-btns{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+.upd-dot{width:9px;height:9px;border-radius:50%;background:#3b82f6;box-shadow:0 0 0 4px color-mix(in srgb,#3b82f6 22%,transparent);flex:none}
+.updbar.busy .upd-dot{animation:updpulse 1s ease-in-out infinite}
+@keyframes updpulse{50%{opacity:.35}}
+.upd-notes{max-height:min(40vh,360px);overflow:auto;margin:12px 0}
+.upd-note h3{font-size:15px;margin:10px 0 4px}
+.upd-note ul{margin:0;padding-left:18px;line-height:1.55}
+.chk{display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.chk input,.inline .chk input{flex:none;width:16px;height:16px;min-width:0;padding:0;accent-color:var(--accent)}
+.inline .chk{flex:1 1 auto;white-space:nowrap}

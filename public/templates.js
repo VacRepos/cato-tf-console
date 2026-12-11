@@ -98,6 +98,101 @@ function tplItemHTML(it, i) {
   </section>`;
 }
 
+/* ---------- CSV helpers shared by template runs and single resources ---------- */
+// Extra checks for values typed into a CSV: a dropdown value must be one of its options.
+function csvValueErrors(fields, values, prefix) {
+  const errs = [];
+  for (const f of fields) {
+    const v = values[f.k]; if (v === undefined || v === '' || isLink(v)) continue;
+    if (f.type === 'choice' && f.strict && f.opts.length && !f.opts.some(o => o.v === v)) {
+      const sample = f.opts.slice(0, 6).map(o => o.v).join(', ');
+      errs.push(`${prefix}${f.k}: “${v}” isn't a valid value${f.opts.length <= 6 ? ` (use ${sample})` : ` (e.g. ${sample}…)`}`);
+    }
+  }
+  return errs;
+}
+// Rows can't be checked until Cato's state list has loaded (it decides if a state is required).
+function csvLookupsPending(values) {
+  let pending = false;
+  for (const [k, v] of Object.entries(values)) if (/(^|\.)country_code$/.test(k) && v && !isLink(v)) { ensureLookup('countryState', 'country', v); const L = lookupFor('countryState', v); if (!L || L.status === 'loading') pending = true; }
+  return pending;
+}
+function csvStamp() { const d = new Date(), p2 = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`; }
+function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr, textVal, openKey, openVal, note }) {
+  const c = check, bad = c.rows.filter(r => r.errs.length);
+  return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
+    ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Generate the CSV, fill in one row per resource, then upload it.</div>'}
+    <div class="csv-btns"><button class="btn primary" data-act="${genAct}">⬇ Generate CSV</button><label class="btn">⬆ Upload CSV<input type="file" accept=".csv,text/csv" ${fileAttr} hidden></label><span class="csv-file">${has ? esc(name || 'pasted.csv') : 'No file yet'}</span>${has ? `<button class="btn ghost sm" data-act="csv-clear">Remove</button>` : ''}</div>
+    <div class="csv-cols"><span class="csv-cols-h">Columns <span class="muted">(${cols.length}, <b>bold</b> = needs a value in every row)</span></span><div class="cols">${cols.map(x => `<code class="${x.req ? 'rq' : ''}">${esc(x.c)}</code>`).join('')}</div><span class="tagline">${note}</span></div>
+    <details data-csvopen="${esc(openKey)}"${openVal ? ' open' : ''}><summary>Paste or edit the CSV text</summary><textarea ${textAttr} rows="6" spellcheck="false" aria-label="CSV text">${esc(textVal)}</textarea></details>
+    ${has ? `<div class="csv-res">${c.errors.map(e => `<div class="errbox">${esc(e)}</div>`).join('')}
+      ${c.pending ? '<p class="muted">Checking states with Cato…</p>' : `<p><b>${c.rows.length}</b> row${c.rows.length === 1 ? '' : 's'} → <b>${c.rows.length * units}</b> resource${c.rows.length * units === 1 ? '' : 's'}. ${bad.length ? `<span class="st-bad">${bad.length} row${bad.length === 1 ? '' : 's'} need fixing.</span>` : c.rows.length ? '<span class="st-ok">All rows look complete.</span>' : ''}</p>
+      ${bad.length ? `<ul class="rowerrs">${bad.slice(0, 12).map(r => `<li><b>Row ${r.rowNo}${r.name ? ` (${esc(r.name)})` : ''}:</b> ${r.errs.slice(0, 4).map(esc).join('; ')}${r.errs.length > 4 ? ` +${r.errs.length - 4} more` : ''}</li>`).join('')}${bad.length > 12 ? `<li>…and ${bad.length - 12} more rows</li>` : ''}</ul>` : ''}`}</div>` : ''}
+  </div>`;
+}
+
+/* ---------- single resource from a CSV (Write mode) ---------- */
+// Columns: terraform_name, then every field that isn't JSON. The form's values are the
+// defaults: a cell left empty keeps the form's value.
+Object.assign(S, { wInput: 'manual', wCsv: { text: '', name: '', check: null, open: false } });
+function singleCsvColumns(type) {
+  const cols = [{ c: 'terraform_name', req: true }];
+  const fields = writeFields(type, S.wvalues).filter(f => f.type !== 'json' && f.ph !== 'Set by Cato');
+  for (const f of [...fields.filter(f => f.req), ...fields.filter(f => !f.req)]) {
+    const v = S.wvalues[f.k], has = v !== undefined && v !== '';
+    cols.push({ c: f.k, req: f.req && !has, ex: has ? v : '' });
+  }
+  return cols;
+}
+function singleCsvGen(type) {
+  const cols = singleCsvColumns(type);
+  return [cols.map(x => x.c).join(','), [S.wLabel || suggestLabel() || 'example_1', ...cols.slice(1).map(x => x.ex)].map(csvEsc).join(',')].join('\n') + '\n';
+}
+function singleCsvCheck(type) {
+  const C = S.wCsv, key = C.text + '|' + type + '|' + (S.lookGen || 0) + '|' + JSON.stringify(S.wvalues);
+  if (C.check && C.check.key === key) return C.check;
+  const out = { key, empty: !C.text.trim(), rows: [], errors: [], pending: false };
+  if (out.empty) return (C.check = out);
+  const rows = parseCSV(C.text); if (!rows.length) return (C.check = out);
+  const head = rows[0].map(h => h.trim()), known = new Set(['terraform_name', ...writeFields(type, S.wvalues).map(f => f.k)]);
+  if (!head.includes('terraform_name')) out.errors.push('The CSV needs a terraform_name column.');
+  const unknown = head.filter(h => h && !known.has(h)); if (unknown.length) out.errors.push(`Unknown column${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}. Use Generate CSV to see the right names.`);
+  const taken = new Set(((S.resources && S.resources.managed) || []).flatMap(m => m.addresses)), names = new Set();
+  rows.slice(1).forEach((r, ri) => {
+    const get = c => { const i = head.indexOf(c); return i < 0 ? '' : (r[i] || '').trim(); };
+    const name = get('terraform_name'), errs = [], values = clone(S.wvalues);
+    for (const h of head) if (h !== 'terraform_name' && known.has(h)) { const v = get(h); if (v !== '') values[h] = v; }
+    if (!LABEL_OK.test(name)) errs.push('terraform_name must start with a letter or _ and use letters, numbers, _ or -');
+    else if (names.has(name)) errs.push(`terraform_name ${name} is used twice`);
+    else if (taken.has(`${type}.${name}`)) errs.push(`${type}.${name} already exists in this account`);
+    names.add(name);
+    if (csvLookupsPending(values)) out.pending = true;
+    const fl = writeFields(type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
+    for (const [k, e] of Object.entries(res.errs)) errs.push(`${k}: ${e}`);
+    errs.push(...csvValueErrors(fl, values, ''));
+    out.rows.push({ rowNo: ri + 2, name, vals: res.vals, errs });
+  });
+  return (C.check = out);
+}
+function singleCsvHTML(type) {
+  const C = S.wCsv, c = singleCsvCheck(type);
+  return csvBoxHTML({ has: !c.empty, name: C.name, cols: singleCsvColumns(type), check: c, units: 1, genAct: 'w-csv-gen', fileAttr: 'data-wcsvfile', textAttr: 'data-wcsvtext', textVal: C.text, openKey: 'single', openVal: C.open,
+    note: 'Each row becomes one resource. Values you fill in the form below are used for every row; a cell left empty keeps the form’s value. Leave optional columns empty, or delete them, to not set them.' });
+}
+async function sPlanCsv() {
+  const type = S.wType, c = singleCsvCheck(type);
+  if (c.empty) { toast('CSV is required to continue.'); render(); return; }
+  if (c.pending) { toast('Still checking states with Cato. Try again in a moment.'); return; }
+  if (c.errors.length || !c.rows.length || c.rows.some(r => r.errs.length)) { toast('Fix the CSV rows first.'); render(); return; }
+  const name = `csv_${type.replace(/^cato_/, '')}_${csvStamp()}`.slice(0, 64);
+  const resources = c.rows.map(r => ({ type, label: r.name, values: r.vals }));
+  S.wbusy = `Running terraform plan for ${resources.length} resource${resources.length === 1 ? '' : 's'}…`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
+  try { const r = await api('POST', '/api/tf/plan-run', { acct: S.acct, key: S.key, name, resources, meta: { source: 'csv', templateName: wInfo(type).name, rows: resources.length } }); if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`; }
+  catch (e) { S.wErr = e.message; }
+  S.wbusy = null; render();
+}
+function readSingleCsv(f) { const r = new FileReader(); r.onload = () => { S.wCsv.text = String(r.result); S.wCsv.name = f.name; S.wCsv.check = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
+
 /* ---------- template run (Write mode) ---------- */
 function startRun(tplId) {
   const t = tplById(tplId); if (!t) return;
@@ -157,8 +252,9 @@ function runCsvGen(t) {
 }
 // Checks every CSV row against the template; returns rows ready to plan.
 function runCsvCheck(t) {
-  const R = S.trun; if (R.check && R.check.text === R.csvText) return R.check;
-  const out = { text: R.csvText, empty: !R.csvText.trim(), rows: [], errors: [], header: [] };
+  const R = S.trun, key = R.csvText + '|' + (S.lookGen || 0) + '|' + JSON.stringify(R.values);
+  if (R.check && R.check.key === key) return R.check;
+  const out = { key, text: R.csvText, empty: !R.csvText.trim(), rows: [], errors: [], header: [], pending: false };
   if (out.empty) return (R.check = out);
   const rows = parseCSV(R.csvText); if (!rows.length) return (R.check = out);
   const head = rows[0].map(h => h.trim()); out.header = head;
@@ -175,9 +271,10 @@ function runCsvCheck(t) {
     const items = t.items.map(it => {
       const values = clone(R.values[it.label]);
       for (const h of head) if (h.startsWith(it.label + '.')) { const v = get(h); if (v !== '') values[h.slice(it.label.length + 1)] = v; }
-      for (const [k, v] of Object.entries(values)) if (/(^|\.)country_code$/.test(k) && v) ensureLookup('countryState', 'country', v);
+      if (csvLookupsPending(values)) out.pending = true;
       const fl = writeFields(it.type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
       for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}`);
+      errs.push(...csvValueErrors(fl, values, it.label + '.'));
       return { type: it.type, item: it.label, vals: res.vals };
     });
     out.rows.push({ rowNo, name, items, errs });
@@ -185,17 +282,9 @@ function runCsvCheck(t) {
   return (R.check = out);
 }
 function runCsvHTML(t) {
-  const R = S.trun, c = runCsvCheck(t), has = !c.empty, cols = runCsvColumns(t);
-  const bad = c.rows.filter(r => r.errs.length);
-  return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
-    ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Generate the CSV, fill in one row per deployment, then upload it.</div>'}
-    <div class="csv-btns"><button class="btn primary" data-act="trun-csv-gen">⬇ Generate CSV</button><label class="btn" for="trunCsvFile">⬆ Upload CSV<input type="file" id="trunCsvFile" accept=".csv,text/csv" data-truncsv hidden></label><span class="csv-file">${has ? esc(R.csvName || 'pasted.csv') : 'No file yet'}</span>${has ? '<button class="btn ghost sm" data-act="trun-csv-clear">Remove</button>' : ''}</div>
-    <div class="csv-cols"><span class="csv-cols-h">Columns <span class="muted">(${cols.length}, <b>bold</b> = needs a value in every row)</span></span><div class="cols">${cols.map(x => `<code class="${x.req ? 'rq' : ''}">${esc(x.c)}</code>`).join('')}</div><span class="tagline">Every row becomes one deployment of the whole template. Leave a prefilled column empty to keep the template's value. You can add a column for any other field as <code>resource.field</code>.</span></div>
-    <details data-ro="paste"${R.open_paste ? ' open' : ''}><summary>Paste or edit the CSV text</summary><textarea data-truncsvtext rows="6" spellcheck="false" aria-label="CSV text">${esc(R.csvText)}</textarea></details>
-    ${has ? `<div class="csv-res">${c.errors.map(e => `<div class="errbox">${esc(e)}</div>`).join('')}
-      <p><b>${c.rows.length}</b> row${c.rows.length === 1 ? '' : 's'} → <b>${c.rows.length * t.items.length}</b> resources. ${bad.length ? `<span class="st-bad">${bad.length} row${bad.length === 1 ? '' : 's'} need fixing.</span>` : c.rows.length ? '<span class="st-ok">All rows look complete.</span>' : ''}</p>
-      ${bad.length ? `<ul class="rowerrs">${bad.slice(0, 12).map(r => `<li><b>Row ${r.rowNo}${r.name ? ` (${esc(r.name)})` : ''}:</b> ${r.errs.slice(0, 4).map(esc).join('; ')}${r.errs.length > 4 ? ` +${r.errs.length - 4} more` : ''}</li>`).join('')}${bad.length > 12 ? `<li>…and ${bad.length - 12} more rows</li>` : ''}</ul>` : ''}</div>` : ''}
-  </div>`;
+  const R = S.trun, c = runCsvCheck(t);
+  return csvBoxHTML({ has: !c.empty, name: R.csvName, cols: runCsvColumns(t), check: c, units: t.items.length, genAct: 'trun-csv-gen', fileAttr: 'data-truncsv', textAttr: 'data-truncsvtext', textVal: R.csvText, openKey: 'run', openVal: R.open_paste,
+    note: 'Every row becomes one deployment of the whole template. Leave a prefilled column empty to keep the template’s value. You can add a column for any other field as <code>resource.field</code>.' });
 }
 // Turns "@link:<item>" into a Terraform reference to that item's resource in the same deployment.
 function resolveLinks(v, prefix, items) {
@@ -210,9 +299,9 @@ async function tPlan() {
   if (R.input === 'csv') {
     const c = runCsvCheck(t);
     if (c.empty) { toast('CSV is required to continue.'); render(); return; }
+    if (c.pending) { toast('Still checking states with Cato. Try again in a moment.'); return; }
     if (c.errors.length || !c.rows.length || c.rows.some(r => r.errs.length)) { toast('Fix the CSV rows first.'); render(); return; }
-    const d = new Date(), p2 = n => String(n).padStart(2, '0');
-    name = `${slug(t.name) || 'template'}_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`.replace(/^(\d)/, '_$1');
+    name = `${slug(t.name) || 'template'}_${csvStamp()}`.replace(/^(\d)/, '_$1');
     resources = c.rows.flatMap(r => r.items.map(x => ({ type: x.type, label: `${r.name}_${x.item}`, values: resolveLinks(x.vals, r.name, t.items) })));
     rows = c.rows.length;
   } else {
@@ -243,7 +332,7 @@ function statesViewHTML() {
   const wr = canWrite(), busy = !!(S.wbusy || S.plan || st.pending);
   const statusPill = r => r.status === 'tainted' ? '<span class="pill st-bad plain" title="Created, but the apply did not finish cleanly. Terraform will replace it on the next run that touches it.">Tainted</span>' : r.status === 'not-in-state' ? '<span class="pill st-warn plain" title="In the config here but not in the state: it was never created or was removed.">Not in state</span>' : '<span class="pill st-ok plain">In state</span>';
   const rowHTML = (r, canDestroy) => `<tr><td><code title="${esc(r.address)}">${esc(r.address)}</code><div class="st-type">${esc(wInfo(r.type).name)}</div></td><td>${esc(r.name || '—')}</td><td class="mono">${esc(r.id || '—')}</td><td>${statusPill(r)}</td><td class="act">${canDestroy ? `${r.status !== 'not-in-state' ? `<button class="btn ghost sm" data-act="st-edit" data-a="${esc(r.address)}"${!wr || busy ? ' disabled' : ''}>Edit…</button>` : ''}<button class="btn ghost sm" data-act="st-destroy" data-a="${esc(r.address)}"${!wr || busy ? ' disabled' : ''}>Destroy…</button>` : ''}</td></tr>`;
-  const groups = st.groups.map(g => `<section class="st-group"><div class="st-group-h"><div><b>${esc(g.name)}</b><span class="muted">${g.kind === 'deployment' ? `Deployment${g.template ? ` from template “${esc(g.template)}”` : ''}${g.rows ? ` · ${g.rows} CSV rows` : ''}` : 'Single resource'}${g.created ? ` · ${fmtWhen(g.created)}` : ''}</span></div>
+  const groups = st.groups.map(g => `<section class="st-group"><div class="st-group-h"><div><b>${esc(g.name)}</b><span class="muted">${g.kind === 'deployment' ? (g.source === 'csv' ? `${esc(g.template || 'Resources')} from a CSV${g.rows ? ` · ${g.rows} rows` : ''}` : `Deployment${g.template ? ` from template “${esc(g.template)}”` : ''}${g.rows ? ` · ${g.rows} CSV rows` : ''}`) : 'Single resource'}${g.created ? ` · ${fmtWhen(g.created)}` : ''}</span></div>
       ${g.kind === 'deployment' && g.resources.length > 1 ? `<button class="btn ghost sm" data-act="st-destroy-file" data-f="${esc(g.file)}"${!wr || busy ? ' disabled' : ''}>Destroy all ${g.resources.length}…</button>` : ''}</div>
       <div class="tbl-wrap"><table class="tbl st-tbl"><thead><tr><th>Resource</th><th>Name</th><th>Cato ID</th><th>Status</th><th></th></tr></thead><tbody>${g.resources.map(r => rowHTML(r, true)).join('')}</tbody></table></div></section>`).join('');
   const un = st.unmanaged.length ? `<section class="st-group"><div class="st-group-h"><div><b>In state, without a config here</b><span class="muted">For example imported from an existing (brownfield) account. Shown for reference; managing these comes with import.</span></div></div><div class="tbl-wrap"><table class="tbl st-tbl"><thead><tr><th>Resource</th><th>Name</th><th>Cato ID</th><th>Status</th><th></th></tr></thead><tbody>${st.unmanaged.map(r => rowHTML({ ...r, status: r.tainted ? 'tainted' : 'ok' }, false)).join('')}</tbody></table></div></section>` : '';
@@ -328,7 +417,9 @@ Object.assign(ACT, {
   'trun-pick': el => { if (S.plan) { toast('Apply or discard the current plan first.'); return false; } startRun(el.dataset.id); },
   'trun-input': el => { S.trun.input = el.dataset.v; if (S.applied) S.applied = null; if (el.dataset.v === 'csv' && !S.trun.csvText.trim()) toast('CSV is required to continue. Generate it, fill it in, then upload it.'); },
   'trun-csv-gen': () => { const t = runTpl(); download(`${slug(t.name) || 'template'}_runs.csv`, runCsvGen(t), 'text/csv'); toast('Downloaded the CSV. Fill in one row per deployment, then upload it.'); return false; },
-  'trun-csv-clear': () => { S.trun.csvText = ''; S.trun.csvName = ''; S.trun.check = null; },
+  'csv-clear': () => { if (S.wmode === 'template' && S.trun) { S.trun.csvText = ''; S.trun.csvName = ''; S.trun.check = null; } else { S.wCsv = { text: '', name: '', check: null, open: false }; } },
+  'w-input': el => { if (S.plan) { toast('Apply or discard the current plan first.'); return false; } S.wInput = el.dataset.v; S.applied = null; if (S.wInput === 'csv' && !S.wCsv.text.trim()) toast('CSV is required to continue. Generate it, fill it in, then upload it.'); },
+  'w-csv-gen': () => { download(`${S.wType.replace(/^cato_/, '')}_rows.csv`, singleCsvGen(S.wType), 'text/csv'); toast('Downloaded the CSV. Fill in one row per resource, then upload it.'); return false; },
   'st-refresh': async () => { S.tfstate = null; },
   'st-edit': el => { if (!canWrite()) { toast('Editing needs a write key.'); return false; } startEdit(el.dataset.a).catch(e => toast(e.message)); return false; },
   'w-edit-cancel': () => { S.wEdit = null; S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wErrs = {}; S.view = 'states'; S.tfstate = null; },
@@ -344,6 +435,7 @@ document.addEventListener('input', e => {
   if (d.tp && S.tpl) { S.tpl[d.tp] = el.value; markDirty(); return; }
   if (d.trunname !== undefined && S.trun) { S.trun.name = el.value.trim(); if (S.trun.errs._name) { delete S.trun.errs._name; const fd = el.closest('.field'); if (fd) { fd.classList.remove('has-err'); const er = fd.querySelector('.err'); if (er) er.remove(); } } document.querySelectorAll('.run-addr').forEach(c => { c.textContent = `${c.dataset.t}.${LABEL_OK.test(S.trun.name) ? S.trun.name : '<run name>'}_${c.dataset.i}`; }); return; }
   if (d.truncsvtext !== undefined && S.trun) { S.trun.csvText = el.value; S.trun.csvName = S.trun.csvName || 'pasted.csv'; S.trun.check = null; return; }
+  if (d.wcsvtext !== undefined) { S.wCsv.text = el.value; S.wCsv.name = S.wCsv.name || 'pasted.csv'; S.wCsv.check = null; return; }
 });
 document.addEventListener('change', e => {
   const el = e.target, d = el.dataset || {};
@@ -355,12 +447,15 @@ document.addEventListener('change', e => {
     if (S.tplOpen[old] !== undefined) { S.tplOpen[nu] = S.tplOpen[old]; delete S.tplOpen[old]; }
     markDirty(); render(); return;
   }
-  if (d.truncsvtext !== undefined) { render(); return; }
+  if (d.truncsvtext !== undefined || d.wcsvtext !== undefined) { render(); return; }
+  if (d.wcsvfile !== undefined && el.files && el.files[0]) { readSingleCsv(el.files[0]); return; }
   if (d.truncsv !== undefined && el.files && el.files[0]) { readRunCsv(el.files[0]); }
 });
 document.addEventListener('toggle', e => {
   const d = e.target.dataset || {};
   if (d.ro !== undefined && S.trun) S.trun['open_' + d.ro] = e.target.open;
+  if (d.csvopen === 'run' && S.trun) S.trun.open_paste = e.target.open;
+  if (d.csvopen === 'single') S.wCsv.open = e.target.open;
   if (d.tplopt !== undefined) S.tplOpen[d.tplopt + ':opt'] = e.target.open;
 }, true);
 function readRunCsv(f) { const r = new FileReader(); r.onload = () => { S.trun.csvText = String(r.result); S.trun.csvName = f.name; S.trun.check = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }

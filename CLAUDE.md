@@ -16,3 +16,6 @@ Read docs/PROJECT.md first. It has the decisions, architecture and roadmap.
   - plain-English labels and messages
 - **Before committing:** run `npm test` and check the screens at those widths.
 - **Commit messages:** short summary, then what changed and why.
+
+- Releasing: bump `version` in package.json and add a `## x.y.z — date` section to CHANGELOG.md. The in-app updater compares versions on main, so a push without a version bump isn't offered as an update.
+- start.bat/start.sh run server/run.js (restarts after updates). Don't change them unless necessary: Windows reads a running .bat from disk.

@@ -545,6 +545,7 @@ async function ensureLookup(kind, parentType, parentId) {
   const all = kind === 'countryState', ck = kind + '|' + (all ? '*' : parentId);
   if (S.lookups[ck]) return; // loaded, loading, or failed (retried after an account switch)
   S.lookups[ck] = { status: 'loading', items: [] };
+  const done = () => { S.lookGen = (S.lookGen || 0) + 1; };
   try {
     let items = [], from = 0;
     for (let page = 0; page < 20; page++) {
@@ -558,7 +559,7 @@ async function ensureLookup(kind, parentType, parentId) {
     }
     S.lookups[ck] = items ? { status: 'ok', items: items.map(i => ({ v: String(i.entity.id), l: `${i.entity.name} (${i.entity.id})` })).sort((a, b) => a.l.localeCompare(b.l)) } : { status: 'err', items: [] };
   } catch (e) { S.lookups[ck] = { status: 'err', items: [] }; }
-  render();
+  done(); render();
 }
 function wantLookups(values) {
   for (const [k, v] of Object.entries(values || S.wvalues)) if (/(^|\.)country_code$/.test(k) && v && !String(v).startsWith('@link:')) ensureLookup('countryState', 'country', v);
@@ -614,7 +615,7 @@ function writeOutputHTML() {
   if (!S.wbusy) {
     if (p && !ap) btns = `<button class="btn danger" data-act="w-approve"${p.summary && p.summary.unexpected.length && !S.ackUnexpected ? ' disabled' : ''}>Approve and apply to ${esc(a.name)}…</button><button class="btn ghost" data-act="w-discard">Discard plan</button>${S.wEdit && S.view === 'run' ? '<button class="btn ghost" data-act="w-edit-cancel-discard">Cancel edit</button>' : ''}`;
     else if (ap) btns = S.wEdit && ap.ok ? '<button class="btn" data-act="w-edit-cancel">Back to States</button>' : S.wmode === 'template' && S.view === 'run' ? '<button class="btn" data-act="w-reset">Run the template again</button>' : '<button class="btn" data-act="w-reset">Make another change</button>';
-    else btns = `<button class="btn primary" data-act="w-plan"${(S.wmode === 'template' ? runTpl() : S.wType) ? '' : ' disabled'}>${S.wEdit ? 'Run plan for this edit' : S.wmode === 'template' && S.trun && S.trun.input === 'csv' ? 'Run plan for every CSV row' : 'Run plan'}</button>${S.wEdit ? '<button class="btn ghost" data-act="w-edit-cancel">Cancel edit</button>' : ''}`;
+    else btns = `<button class="btn primary" data-act="w-plan"${(S.wmode === 'template' ? runTpl() : S.wType) ? '' : ' disabled'}>${S.wEdit ? 'Run plan for this edit' : (S.wmode === 'template' ? S.trun && S.trun.input === 'csv' : S.wInput === 'csv') ? 'Run plan for every CSV row' : 'Run plan'}</button>${S.wEdit ? '<button class="btn ghost" data-act="w-edit-cancel">Cancel edit</button>' : ''}`;
   }
   return `<div class="out-head"><div class="out-title"><b>Run</b><span class="out-meta">${p && !ap ? 'Plan ready · waiting for your approval' : ''}</span></div></div>${body}<div class="btn-row">${btns}</div>${resourcesHTML()}`;
 }
@@ -640,13 +641,15 @@ function writeViewHTML() {
     <section class="pane cat" aria-label="Resources">${wmodeSegHTML()}<div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')}</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
     <section class="pane form" aria-label="Values"><div class="pane-h"><div><div class="eyebrow">${esc(info.group)}</div><h2>${esc(info.name)}</h2></div></div>
       <p class="apiline"><span class="tag">Terraform</span><code>${esc(type)}</code><a href="https://registry.terraform.io/providers/catonetworks/cato/latest/docs/resources/${esc(type.replace(/^cato_/, ''))}" target="_blank" rel="noopener">Provider docs ↗</a></p>
+      ${S.wEdit ? '' : `<div class="form-tools"><div class="inmode" role="group" aria-label="How values are entered"><span class="inmode-l">Values from</span><button data-act="w-input" data-v="manual" aria-pressed="${S.wInput !== 'csv'}">Manual form</button><button data-act="w-input" data-v="csv" aria-pressed="${S.wInput === 'csv'}">CSV file</button></div></div>`}
+      ${S.wInput === 'csv' && !S.wEdit ? `${singleCsvHTML(type)}<details class="more" data-more${S.moreOpen ? ' open' : ''}><summary>Values for every row (CSV columns override them)</summary><div class="form-grid">${groupedFieldsHTML(req, {}, formOf('single'))}</div>${opt.length ? `<div class="form-grid">${groupedFieldsHTML(opt, {}, formOf('single'))}</div>` : ''}</details>` : `
       ${S.wEdit ? `<div class="callout edit"><b>Editing ${esc(S.wEdit.address)}</b><p>These are its current settings. Change what you need (optional settings are below), then run the plan. The plan shows whether Cato can change it in place or has to replace it.</p><button class="btn ghost sm" data-act="w-edit-cancel">Cancel edit</button></div>` : ''}
       <div class="form-grid">
         <div class="field${errs._label ? ' has-err' : ''}"><label for="f_wl">Terraform name<span class="req">Required</span></label><input id="f_wl" data-wlabel type="text" class="mono" value="${esc(S.wLabel)}"${S.wEdit ? ' disabled title="The name of an existing resource can\'t change here."' : ''} placeholder="${esc(suggestLabel() || 'e.g. lab_branch_01')}" autocomplete="off" spellcheck="false">${errs._label ? `<div class="err">${esc(errs._label)}</div>` : '<div class="hint">How this resource is known in Terraform. Letters, numbers, _ and -.</div>'}</div>
         ${groupedFieldsHTML(req, errs, formOf('single'))}
       </div>
       ${opt.length ? `<details class="more"${S.moreOpen ? ' open' : ''} data-more><summary>Optional settings (${opt.length})</summary><div class="form-grid">${groupedFieldsHTML(opt, errs, formOf('single'))}</div></details>` : ''}
-      <details class="more"><summary>What will be written (${esc(type)}.tf.json)</summary><div class="code-wrap"><pre class="code" id="wpreview">${esc(JSON.stringify(preview, null, 2))}</pre></div></details>
+      <details class="more"><summary>What will be written (${esc(type)}.tf.json)</summary><div class="code-wrap"><pre class="code" id="wpreview">${esc(JSON.stringify(preview, null, 2))}</pre></div></details>`}
     </section>
     <section class="pane out" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section></div>`;
 }
@@ -707,6 +710,7 @@ function setupViewHTML() {
     <div class="row"><b>Cato provider</b><div>${okp(!!sch)}${sch ? `<span>catonetworks/cato ${esc(sch.providerVersion)} · ${sch.resourceCount} resources · loaded ${fmtWhen(sch.fetched)}</span>` : '<span>Not loaded yet.</span>'}
       <div class="inline"><input id="pver" value="${esc(st.settings.providerVersion || '')}" aria-label="Provider version constraint"><button class="btn sm" data-act="save-pver">Save version</button><button class="btn sm primary" data-act="fetch-schema"${!t.found || S.wbusy ? ' disabled' : ''}>${S.wbusy ? 'Loading…' : sch ? 'Reload schema' : 'Load schema'}</button></div>
       <span class="tagline">Version constraint for the provider. Reloading picks the newest version that matches.</span>${S.setupLog ? `<pre class="log">${esc(S.setupLog)}</pre>` : ''}</div></div>
+    ${typeof updSetupRowHTML === 'function' ? updSetupRowHTML() : ''}
     <div class="row"><b>Read catalog</b><div>${okp(true)}<span>${S.catalog ? S.catalog.ops.length : '…'} queries from ${esc(st.catalogSource)}</span></div></div>
     <div class="row"><b>Your public IP</b><div><button class="btn sm" data-act="check-ip">Check my public IP</button>${S.publicIp ? `<span class="mono">${esc(S.publicIp)}</span><span class="tagline">If a key has an IP allowlist, this address (as seen by Cato) must be on it. With the Cato client connected, this is your Cato egress IP.</span>` : ''}</div></div>
   </div></div>`;
@@ -721,6 +725,7 @@ function historyViewHTML() {
 function render() {
   $('ctx').innerHTML = contextBarHTML();
   $('rail').innerHTML = railHTML();
+  { const ub = $('updbar'); if (ub) ub.innerHTML = typeof updBarHTML === 'function' ? updBarHTML() : ''; }
   const m = $('main');
   if (!S.st) { m.innerHTML = '<div class="page"><div class="spin">Starting…</div></div>'; return; }
   if (S.view === 'accounts') m.innerHTML = accountsViewHTML();
@@ -804,8 +809,8 @@ const ACT = {
   'copy-req': () => { copyText(requestText()); return false; },
   'dl-csv': () => { download(opInfo(curOp()).id.replace(/\./g, '_') + '.csv', toCSV(resultRows()), 'text/csv'); return false; },
   'dl-json': () => { download(opInfo(curOp()).id.replace(/\./g, '_') + '.json', JSON.stringify(S.out.runs.length === 1 ? S.out.runs[0].data : S.out.runs, null, 2), 'application/json'); return false; },
-  'write-type': el => { if (S.plan) { toast('Apply or discard the current plan first.'); return false; } if (S.wEdit) { toast(`You're editing ${S.wEdit.address}. Press Cancel edit (next to Run plan) to leave it.`); return false; } S.wType = el.dataset.id; S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wErrs = {}; S.applied = null; S.wErr = null; },
-  'w-plan': () => { if (S.wmode === 'template') tPlan(); else wPlan(); return false; },
+  'write-type': el => { if (S.plan) { toast('Apply or discard the current plan first.'); return false; } if (S.wEdit) { toast(`You're editing ${S.wEdit.address}. Press Cancel edit (next to Run plan) to leave it.`); return false; } S.wType = el.dataset.id; S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wErrs = {}; S.applied = null; S.wErr = null; S.wCsv = { text: '', name: '', check: null, open: false }; },
+  'w-plan': () => { if (S.wmode === 'template') tPlan(); else if (S.wInput === 'csv' && !S.wEdit) sPlanCsv(); else wPlan(); return false; },
   'w-approve': () => { openModal(approveModal()); return false; },
   'm-apply': () => { wApply(); return false; },
   'w-edit-cancel-discard': async () => { await api('POST', '/api/tf/discard', { acct: S.acct }); S.plan = null; S.ackUnexpected = false; ACT['w-edit-cancel'](); },
@@ -813,7 +818,7 @@ const ACT = {
   'w-reset': () => {
     S.applied = null; S.wErr = null;
     if (S.wmode === 'template' && S.trun) { const input = S.trun.input; startRun(S.trun.tplId); S.trun.input = input; return; }
-    S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wEdit = null;
+    S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wEdit = null; S.wCsv = { text: '', name: '', check: null, open: false };
   },
   'w-destroy': el => { wDestroyPlan(el.dataset.id); return false; },
   'w-refresh-res': () => { loadResources(); return false; },
@@ -881,7 +886,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('dragover', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.add('over'); });
 document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.remove('over'); });
 document.addEventListener('drop', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (!z) return; z.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) readFile(f); });
-function readFile(f) { if (S.mode === 'write' && S.wmode === 'template' && S.trun && S.view === 'run') return readRunCsv(f); const r = new FileReader(); r.onload = () => { S.csvText = String(r.result); S.csvName = f.name; S.out = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
+function readFile(f) { if (S.mode === 'write' && S.wmode === 'template' && S.trun && S.view === 'run') return readRunCsv(f); if (S.mode === 'write' && S.view === 'run' && S.wInput === 'csv') return readSingleCsv(f); const r = new FileReader(); r.onload = () => { S.csvText = String(r.result); S.csvName = f.name; S.out = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
 
 /* ---------- start ---------- */
 (async function init() {
