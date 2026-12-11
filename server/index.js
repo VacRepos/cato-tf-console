@@ -216,6 +216,13 @@ route('POST', '/api/settings', b => {
   store.writeJSON('settings.json', s);
   return { ok: true, settings: s, terraform: tf.tfVersion() };
 });
+route('POST', '/api/tf/install', async b => {
+  const r = await require('./terraform-install').install(path.join(__dirname, '..'), b.version || undefined);
+  store.appendHistory({ acct: null, mode: 'setup', what: `Download Terraform ${r.version}`, result: 'Installed, checksum OK', ok: true });
+  return { ...r, terraform: tf.tfVersion() };
+});
+// Stops the console (used by the Stop button; on a Mac the app runs without a window).
+route('POST', '/api/shutdown', () => { setTimeout(() => process.exit(0), 300); return { ok: true }; });
 route('GET', '/api/update', () => ({ ...update.status(), auto: store.readJSON('settings.json', {}).updateCheck !== false }));
 route('POST', '/api/update/check', () => update.check());
 route('POST', '/api/update/apply', async () => {
@@ -283,6 +290,16 @@ if (require.main === module) {
     console.log(`\n  Cato TF Console ${VERSION}\n  Open: ${u}\n  Data: ${store.DATA_DIR}\n  Keys: encrypted (${secrets.method()})\n  Terraform: ${(t => t.found ? t.version + ' at ' + t.path : 'not found - run setup.bat')(tf.tfVersion())}\n  Press Ctrl+C to stop.\n`);
     if (!process.env.CTFC_NO_BROWSER) { const cmd = process.platform === 'win32' ? `start "" "${u}"` : process.platform === 'darwin' ? `open "${u}"` : `xdg-open "${u}"`; exec(cmd, () => { }); }
   });
-  server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Is the console already running? Set CTFC_PORT to use another port.` : e.message); process.exit(1); });
+  server.on('error', e => {
+    if (e.code !== 'EADDRINUSE') { console.error(e.message); process.exit(1); }
+    // Started twice (e.g. the icon double-clicked again): if it's the console, just open it.
+    const u = `http://127.0.0.1:${PORT}/`;
+    fetch(u, { signal: AbortSignal.timeout(3000) }).then(r => r.text()).then(t => {
+      if (!/console-token/.test(t)) throw new Error('other');
+      console.log(`\n  The console is already running. Opening ${u}\n`);
+      if (!process.env.CTFC_NO_BROWSER) exec(process.platform === 'win32' ? `start "" "${u}"` : process.platform === 'darwin' ? `open "${u}"` : `xdg-open "${u}"`, () => { });
+      setTimeout(() => process.exit(0), 500);
+    }).catch(() => { console.error(`Port ${PORT} is in use by another program. Set CTFC_PORT to use another port.`); process.exit(1); });
+  });
 }
 module.exports = { server, SESSION, PORT };

@@ -2,3 +2,4 @@
 * text=auto
 *.bat -text
 *.ps1 -text
+*.cmd -text

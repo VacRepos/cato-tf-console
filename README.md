@@ -8,7 +8,7 @@ It runs only on your computer (`127.0.0.1`). There is no cloud service, and noth
 
 ## Install
 
-You need **Node.js 20 or newer** (https://nodejs.org, the LTS version is fine). Then get the console one of two ways:
+You need **Node.js 20 or newer** (https://nodejs.org, the LTS version is fine). Get the console one of two ways:
 
 - **Download (no Git needed):** on the GitHub page, press **Code → Download ZIP** and unzip it somewhere you keep tools, for example `C:\Tools\cato-tf-console`.
 - **With Git:** `gh repo clone VacRepos/cato-tf-console` (or `git clone https://github.com/VacRepos/cato-tf-console`).
@@ -20,7 +20,7 @@ Then, in that folder:
 | Once: download Terraform | double-click `setup.bat` | `bash setup.sh` |
 | Every time: start | double-click `start.bat` | `bash start.sh` |
 
-Your browser opens `http://127.0.0.1:8740`. Add your account and its keys, then press **Test key**. To stop the console, close the start window or press Ctrl+C in it.
+Your browser opens `http://127.0.0.1:8740`. Add your account and its keys, then press **Test key**. To stop the console, close the start window, press Ctrl+C in it, or use **Stop the console** in the app.
 
 `setup` downloads Terraform 1.6.6 into the console's own `bin` folder and checks it against HashiCorp's published checksum. Read mode works without it.
 
@@ -33,6 +33,10 @@ The console checks GitHub when it starts and every 6 hours. When there's a newer
 Then the console restarts and the page reloads. Your accounts, keys, templates and Terraform state are never touched: they live in the data folder, not the app folder. Turn automatic checks off, or check now, under **Setup → Updates**.
 
 If the GitHub repository is private, updates need a GitHub sign-in with access to it: run `gh auth login` once, or set a `GITHUB_TOKEN`.
+
+## Installers (not published yet)
+
+`packaging/` can build a Windows Setup.exe and a macOS .dmg with Node included. They aren't published: on managed devices, unsigned installers are usually blocked, and signing needs certificates under the right company name. To switch it on later, move `packaging/release.yml` to `.github/workflows/release.yml` and push a version tag; `packaging/release.yml` explains the signing secrets.
 
 ## First run with a lab account
 

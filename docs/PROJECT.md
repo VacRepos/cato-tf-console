@@ -55,6 +55,7 @@ test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm 
 - **0.3:**
   - import existing accounts using catocli export/import, bundled with an embedded Python
   - "plan shows no changes" check after an import
+- **0.3.0:** installers built but PARKED (not published): managed devices would block unsigned installers, and signing with the Reaper Apple Developer ID would show that name as developer. Keep ZIP/Git installs. Revisit if Cato provides signing certs. Details: Windows: Inno Setup, per-user install in %LOCALAPPDATA%\Programs, bundled Node in runtime\, shortcut runs `Cato TF Console.cmd` (server window). macOS: .app with a small C launcher + universal Node; runs the console from a copy in ~/Library/Application Support/Cato TF Console/app so updates never modify the signed bundle; runs in the background (Stop button). Built by .github/workflows/release.yml on v* tags; mac signing/notarization via secrets (Apple Developer ID from the Reaper account). In-app Terraform download (server/terraform-install.js). Windows signing still open.
 - **0.4:**
   - signed Windows installer, auto-update of the catalog and provider
 - **Later:**

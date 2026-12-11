@@ -604,3 +604,6 @@ body.m-write{--accent-text:#fca5a5}
 .chk{display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
 .chk input,.inline .chk input{flex:none;width:16px;height:16px;min-width:0;padding:0;accent-color:var(--accent)}
 .inline .chk{flex:1 1 auto;white-space:nowrap}
+.stopbtn{display:block;margin-top:8px;padding:0;font-size:12px}
+.stopped{max-width:560px;margin:15vh auto;padding:0 24px;color:var(--ink)}
+.stopped p{color:var(--ink-2)}

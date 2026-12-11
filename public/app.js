@@ -117,7 +117,7 @@ function railHTML() {
   const setupWarn = !(t && t.found) || !sch;
   return `<div class="brand"><span class="logo">TF</span><div><b>Cato TF Console</b><small>v${S.st ? S.st.version : ''} · local</small></div></div>` +
     nav.map(([v, l]) => `<button data-act="view" data-v="${v}" aria-current="${S.view === v}">${ICON[v]}${l}${v === 'accounts' ? `<span class="n">${accounts().length}</span>` : v === 'setup' && setupWarn ? '<span class="n st-warn">!</span>' : ''}</button>`).join('') +
-    `<div class="foot">Runs on this computer only (127.0.0.1). Keys are encrypted with ${S.st ? ({ dpapi: 'Windows DPAPI', keychain: 'the macOS Keychain', file: 'a local key file', env: 'an environment key' }[S.st.secretStore]) : '…'}.</div>`;
+    `<div class="foot">Runs on this computer only (127.0.0.1). Keys are encrypted with ${S.st ? ({ dpapi: 'Windows DPAPI', keychain: 'the macOS Keychain', file: 'a local key file', env: 'an environment key' }[S.st.secretStore]) : '…'}.<button class="linkbtn stopbtn" data-act="stop-console">Stop the console</button></div>`;
 }
 
 /* ---------- accounts ---------- */
@@ -216,8 +216,8 @@ function keyModal(acctId, replaceId) {
   </div><div id="m_err" class="err" role="alert"></div></div>
   <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn primary" data-act="m-save-key" data-acct="${a.id}" data-replace="${replaceId || ''}">${rk ? 'Replace value' : 'Save key'}</button><button class="btn" data-act="m-save-key" data-acct="${a.id}" data-replace="${replaceId || ''}" data-test="1">Save and test</button></div>`;
 }
-function confirmModal(title, text, act, attrs, danger) {
-  return `<div class="modal-h"><h2>${title}</h2><button class="btn ghost sm" data-act="m-close">Close</button></div><div class="modal-b"><p class="m0">${text}</p></div><div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-act="${act}" ${attrs || ''}>${danger ? 'Remove' : 'Confirm'}</button></div>`;
+function confirmModal(title, text, act, attrs, danger, label) {
+  return `<div class="modal-h"><h2>${title}</h2><button class="btn ghost sm" data-act="m-close">Close</button></div><div class="modal-b"><p class="m0">${text}</p></div><div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-act="${act}" ${attrs || ''}>${label || (danger ? 'Remove' : 'Confirm')}</button></div>`;
 }
 
 /* ---------- read: catalog + forms ---------- */
@@ -627,7 +627,7 @@ function resourcesHTML() {
 function wmodeSegHTML() { const t = S.wmode === 'template'; return `<div class="inmode wmode" role="group" aria-label="What to run"><button data-act="wmode" data-v="single" aria-pressed="${!t}">Single resource</button><button data-act="wmode" data-v="template" aria-pressed="${t}">Template</button></div>`; }
 function writeViewHTML() {
   const t = S.st.terraform;
-  if (!t.found) return `<div class="page"><div class="callout warn"><b>Terraform isn't installed for the console yet.</b><p>Run <span class="mono">setup.bat</span> in the console folder. It downloads Terraform into the console's own bin folder. Or set the path to an existing terraform.exe under Setup.</p><button class="btn" data-act="view" data-v="setup">Open Setup</button></div></div>`;
+  if (!t.found) return `<div class="page"><div class="callout warn"><b>Terraform isn't installed for the console yet.</b><p>Write mode needs Terraform ${TF_DEFAULT}. The console downloads it from HashiCorp into its own folder and checks it against HashiCorp's published checksum. Or point to an existing Terraform under Setup.</p><div class="btn-row"><button class="btn primary" data-act="tf-install"${S.tfInstalling ? ' disabled' : ''}>${S.tfInstalling ? 'Downloading…' : `Download Terraform ${TF_DEFAULT}`}</button><button class="btn ghost" data-act="view" data-v="setup">Open Setup</button></div></div></div>`;
   if (!S.schema) return `<div class="page"><div class="callout"><b>Load the Cato provider schema</b><p>The console downloads the Cato Terraform provider once and reads its schema, so every write form matches the provider exactly. This takes up to a minute the first time.</p><button class="btn primary" data-act="fetch-schema"${S.wbusy ? ' disabled' : ''}>${S.wbusy ? 'Loading…' : 'Load provider schema'}</button>${S.setupLog ? `<pre class="log">${esc(S.setupLog)}</pre>` : ''}</div></div>`;
   if (!canWrite()) return `<div class="page"><div class="locked"><b>Writing is locked for this key.</b><p>Pick a write (Edit) key for ${esc(acct(S.acct).name)} to plan changes.</p><button class="btn" data-act="ctx">Change key</button></div></div>`;
   if (S.wmode === 'template') return `<div class="run">${templateRunHTML()}</div>`;
@@ -705,7 +705,7 @@ function setupViewHTML() {
   <div class="diag">
     <div class="row"><b>Data folder</b><div><span class="mono">${esc(st.dataDir)}</span><span class="tagline">Accounts, encrypted keys, history and each account's Terraform workspace and state live here. Back this folder up.</span></div></div>
     <div class="row"><b>Key encryption</b><div>${okp(true)}<span>${({ dpapi: 'Windows DPAPI, tied to your Windows login', keychain: 'macOS Keychain', file: 'Local key file (protect this computer)', env: 'Key from the CTFC_MASTER_KEY environment variable' })[st.secretStore]}</span></div></div>
-    <div class="row"><b>Terraform</b><div>${okp(t.found)}${t.found ? `<span>Version ${esc(t.version)} at <span class="mono">${esc(t.path)}</span></span>` : `<span>Not found. Run <span class="mono">setup.bat</span> in the console folder, or point to an existing terraform.exe:</span>`}
+    <div class="row"><b>Terraform</b><div>${okp(t.found)}${t.found ? `<span>Version ${esc(t.version)} at <span class="mono">${esc(t.path)}</span></span>` : `<span>Not found. Download it (checked against HashiCorp's checksum), or point to an existing Terraform:</span><div class="inline"><button class="btn sm primary" data-act="tf-install"${S.tfInstalling ? ' disabled' : ''}>${S.tfInstalling ? 'Downloading…' : `Download Terraform ${TF_DEFAULT}`}</button></div>`}
       <div class="inline"><input id="tfpath" placeholder="C:\\path\\to\\terraform.exe" value="${esc(st.settings.tfPath || '')}"><button class="btn sm" data-act="save-tfpath">Save path</button></div></div></div>
     <div class="row"><b>Cato provider</b><div>${okp(!!sch)}${sch ? `<span>catonetworks/cato ${esc(sch.providerVersion)} · ${sch.resourceCount} resources · loaded ${fmtWhen(sch.fetched)}</span>` : '<span>Not loaded yet.</span>'}
       <div class="inline"><input id="pver" value="${esc(st.settings.providerVersion || '')}" aria-label="Provider version constraint"><button class="btn sm" data-act="save-pver">Save version</button><button class="btn sm primary" data-act="fetch-schema"${!t.found || S.wbusy ? ' disabled' : ''}>${S.wbusy ? 'Loading…' : sch ? 'Reload schema' : 'Load schema'}</button></div>
@@ -740,6 +740,7 @@ function render() {
 
 /* ---------- actions ---------- */
 async function guard(fn) { try { await fn(); } catch (e) { toast(e.message); } }
+const TF_DEFAULT = '1.6.6';
 const ACT = {
   'pick-open': el => { const k = el.dataset.k; S.picker = S.picker === k ? null : k; S.pickerQ = ''; render(); const q = document.querySelector('.pk-q'); if (q) q.focus(); const on = document.querySelector('#pk-list .pk-row.on'); if (on) on.scrollIntoView({ block: 'nearest' }); return false; },
   'pick-set': el => { const form = formOf(el.dataset.form), k = el.dataset.k; if (!form) return false; setChoice(form, k, el.dataset.v); S.picker = null; S.pickerQ = ''; render(); const b = document.getElementById(form.id === 'single' ? 'f_write_' + k : `f_${form.id}_${k}`); if (b) b.focus(); return false; },
@@ -828,6 +829,14 @@ const ACT = {
     catch (e) { S.setupLog = e.message; }
     S.wbusy = null; await refreshState();
   },
+  'tf-install': async () => {
+    S.tfInstalling = true; render();
+    try { const r = await api('POST', '/api/tf/install', {}); await refreshState(); toast(`Terraform ${r.version} installed`); }
+    catch (e) { toast(e.message); }
+    S.tfInstalling = false; render(); return false;
+  },
+  'stop-console': () => { openModal(confirmModal('Stop the console?', 'The console stops running on this computer. Start it again from its icon (or start.bat / start.sh). A plan waiting for approval is discarded.', 'm-stop', '', true, 'Stop')); return false; },
+  'm-stop': async () => { closeModal(); try { await api('POST', '/api/shutdown'); } catch (e) { } document.body.innerHTML = '<div class="stopped"><h1>The console has stopped.</h1><p>Start it again from its icon, or with start.bat (Windows) / bash start.sh (Mac). You can close this tab.</p></div>'; return false; },
   'save-tfpath': async () => { await api('POST', '/api/settings', { tfPath: $('tfpath').value.trim() }); await refreshState(); toast('Saved'); },
   'save-pver': async () => { await api('POST', '/api/settings', { providerVersion: $('pver').value.trim() }); await refreshState(); toast('Saved. Reload the schema to use it.'); },
   'check-ip': async () => { const r = await api('GET', '/api/public-ip'); S.publicIp = r.ip || ('Could not check: ' + r.error); }

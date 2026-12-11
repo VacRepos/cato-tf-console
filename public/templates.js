@@ -403,7 +403,7 @@ Object.assign(ACT, {
     const saved = await api('POST', '/api/templates', body);
     await loadTemplates(); S.tpl = clone(saved); S.tplDirty = false; toast('Template saved');
   },
-  'tpl-del': () => { openModal(confirmModal(`Delete template “${esc(S.tpl.name)}”?`, 'This removes the template from this computer. Anything already deployed with it stays as it is, and stays under States.', 'm-tpl-del', `data-id="${S.tpl.id}"`, true)); return false; },
+  'tpl-del': () => { openModal(confirmModal(`Delete template “${esc(S.tpl.name)}”?`, 'This removes the template from this computer. Anything already deployed with it stays as it is, and stays under States.', 'm-tpl-del', `data-id="${S.tpl.id}"`, true, 'Delete')); return false; },
   'm-tpl-del': async el => { await api('DELETE', '/api/templates/' + el.dataset.id); closeModal(); S.tpl = null; S.tplDirty = false; await loadTemplates(); toast('Template deleted'); },
   'tpl-run': async el => {
     if (S.tplDirty) { toast('Save the template first.'); return false; }

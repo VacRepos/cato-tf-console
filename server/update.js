@@ -13,7 +13,7 @@ const { execFile, execFileSync } = require('child_process');
 const APP_DIR = () => process.env.CTFC_APP_DIR || path.join(__dirname, '..');
 const API = () => (process.env.CTFC_UPDATE_API || 'https://api.github.com').replace(/\/$/, '');
 const BRANCH = 'main';
-const SKIP = new Set(['.git', 'bin', 'node_modules', 'Claude outputs']);
+const SKIP = new Set(['.git', 'bin', 'runtime', 'node_modules', 'Claude outputs']);
 const RESTART_CODE = 75;
 
 const uerr = (m, status = 400) => Object.assign(new Error(m), { status });

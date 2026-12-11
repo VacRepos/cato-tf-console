@@ -17,5 +17,6 @@ Read docs/PROJECT.md first. It has the decisions, architecture and roadmap.
 - **Before committing:** run `npm test` and check the screens at those widths.
 - **Commit messages:** short summary, then what changed and why.
 
-- Releasing: bump `version` in package.json and add a `## x.y.z — date` section to CHANGELOG.md. The in-app updater compares versions on main, so a push without a version bump isn't offered as an update.
+- Releasing: bump `version` in package.json and add a `## x.y.z — date` section to CHANGELOG.md. The in-app updater compares versions on main, so a push without a version bump isn't offered as an update. Installers are parked: packaging/release.yml is inactive until moved to .github/workflows/ (decision 2026-12-11: managed devices, signing name issue).
+- The macOS app runs the console from ~/Library/Application Support/Cato TF Console/app, never from inside the bundle: keep it that way so updates don't break the signature.
 - start.bat/start.sh run server/run.js (restarts after updates). Don't change them unless necessary: Windows reads a running .bat from disk.

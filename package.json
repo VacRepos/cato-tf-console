@@ -1,6 +1,6 @@
 {
   "name": "cato-tf-console",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local web console for the Cato Networks API (read) and Terraform provider (write).",
   "private": true,
   "repository": { "type": "git", "url": "https://github.com/VacRepos/cato-tf-console" },
@@ -8,6 +8,6 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node server/run.js",
-    "test": "node test/fields-tests.js && node test/update-tests.js && node test/run-tests.js"
+    "test": "node test/fields-tests.js && node test/update-tests.js && node test/packaging-tests.js && node test/run-tests.js"
   }
 }
