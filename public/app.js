@@ -21,13 +21,13 @@ const TIMEFRAMES = ['last.PT1H', 'last.PT6H', 'last.P1D', 'last.P7D', 'last.P14D
 const saved = (() => { try { return JSON.parse(localStorage.getItem('ctfc.ui') || '{}'); } catch (e) { return {}; } })();
 const S = {
   st: null, catalog: null, schema: null,
-  acct: saved.acct || null, key: saved.key || null, mode: 'read', view: 'run', selAcct: null,
+  acct: saved.acct || null, key: saved.key || null, railMin: !!saved.railMin, catMin: !!saved.catMin, mode: 'read', view: 'run', selAcct: null,
   readOp: 'query.entityLookup', values: {}, input: 'manual', csvText: '', csvName: '', search: '', openCats: { Common: true },
   out: null, outTab: 'table', busy: null,
   wType: null, wLabel: '', wvalues: {}, wother: {}, enums: null, geo: null, lookups: {}, rother: {}, readOpen: {}, picker: null, pickerQ: '', wsearch: '', plan: null, applied: null, wbusy: null, wErr: null, resources: null, ackUnexpected: false,
   lockPop: false, keyTests: {}, history: null, setupLog: null, publicIp: null
 };
-function persist() { try { localStorage.setItem('ctfc.ui', JSON.stringify({ acct: S.acct, key: S.key })); } catch (e) { } }
+function persist() { try { localStorage.setItem('ctfc.ui', JSON.stringify({ acct: S.acct, key: S.key, railMin: !!S.railMin, catMin: !!S.catMin })); } catch (e) { } }
 
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -115,8 +115,9 @@ function railHTML() {
   const nav = [['run', 'Run'], ['templates', 'Templates'], ['states', 'States'], ['accounts', 'Accounts & keys'], ['history', 'History'], ['setup', 'Setup']];
   const t = S.st && S.st.terraform, sch = S.st && S.st.schema;
   const setupWarn = !(t && t.found) || !sch;
-  return `<div class="brand"><span class="logo">TF</span><div><b>Cato TF Console</b><small>v${S.st ? S.st.version : ''} · local</small></div></div>` +
-    nav.map(([v, l]) => `<button data-act="view" data-v="${v}" aria-current="${S.view === v}">${ICON[v]}${l}${v === 'accounts' ? `<span class="n">${accounts().length}</span>` : v === 'setup' && setupWarn ? '<span class="n st-warn">!</span>' : ''}</button>`).join('') +
+  const chev = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  return `<div class="brand"><span class="logo">TF</span><div><b>Cato TF Console</b><small>v${S.st ? S.st.version : ''} · local</small></div><button class="rail-tog" data-act="rail-min" title="${S.railMin ? 'Show the menu' : 'Collapse the menu'}" aria-label="${S.railMin ? 'Show the menu' : 'Collapse the menu'}" aria-expanded="${!S.railMin}">${chev(S.railMin ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6')}</button></div>` +
+    nav.map(([v, l]) => `<button data-act="view" data-v="${v}" aria-current="${S.view === v}" title="${l}">${ICON[v]}<span class="lbl">${l}</span>${v === 'accounts' ? `<span class="n">${accounts().length}</span>` : v === 'setup' && setupWarn ? '<span class="n st-warn">!</span>' : ''}</button>`).join('') +
     `<div class="foot">Runs on this computer only (127.0.0.1). Keys are encrypted with ${S.st ? ({ dpapi: 'Windows DPAPI', keychain: 'the macOS Keychain', file: 'a local key file', env: 'an environment key' }[S.st.secretStore]) : '…'}.<button class="linkbtn stopbtn" data-act="stop-console">Stop the console</button></div>`;
 }
 
@@ -524,7 +525,7 @@ function requestText() {
 function readViewHTML() {
   const o = curOp(), info = opInfo(o), errs = S.readErrs || {};
   return `<div class="run">
-    <section class="pane cat" aria-label="Catalog"><div class="pane-h"><h2>Read queries</h2><span class="count">${S.catalog.ops.length}</span></div><p class="src">Every query in the Cato API schema</p><input class="search" data-search placeholder="Search queries…" value="${esc(S.search)}" aria-label="Search queries"><div id="catalog">${catalogHTML()}</div></section>
+    <section class="pane cat" aria-label="Catalog">${catTogHTML('query list')}<div class="pane-h"><h2>Read queries</h2><span class="count">${S.catalog.ops.length}</span></div><p class="src">Every query in the Cato API schema</p><input class="search" data-search placeholder="Search queries…" value="${esc(S.search)}" aria-label="Search queries"><div id="catalog">${catalogHTML()}</div></section>
     <section class="pane form" aria-label="Options"><div class="pane-h"><div><div class="eyebrow">${esc(info.group)}${info.common ? ' · common' : ''}</div><h2>${esc(info.name)}</h2></div></div><p class="desc">${esc(o.d || 'Runs ' + o.p + ' against the account you picked.')}</p>
       <p class="apiline"><span class="tag">API</span><code>${esc(o.p)}</code><a href="https://api.catonetworks.com/documentation/#query-${esc(o.p)}" target="_blank" rel="noopener">Cato docs ↗</a></p>
       <div class="form-tools"><div class="inmode" role="group" aria-label="How values are entered"><span class="inmode-l">Values from</span><button data-act="input" data-v="manual" aria-pressed="${S.input === 'manual'}">Manual form</button><button data-act="input" data-v="csv" aria-pressed="${S.input === 'csv'}">CSV file</button></div></div>
@@ -712,7 +713,7 @@ function writeViewHTML() {
   const { vals } = writeValues(type);
   const preview = { resource: { [type]: { [S.wLabel || '<name>']: vals } } };
   return `<div class="run">
-    <section class="pane cat" aria-label="Resources">${wmodeSegHTML()}<div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')}</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
+    <section class="pane cat" aria-label="Resources">${catTogHTML('resource list')}${wmodeSegHTML()}<div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')}</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
     <section class="pane form" aria-label="Values"><div class="pane-h"><div><div class="eyebrow">${esc(info.group)}</div><h2>${esc(info.name)}</h2></div></div>
       <p class="apiline"><span class="tag">Terraform</span><code>${esc(type)}</code><a href="https://registry.terraform.io/providers/catonetworks/cato/latest/docs/resources/${esc(type.replace(/^cato_/, ''))}" target="_blank" rel="noopener">Provider docs ↗</a></p>
       ${S.wEdit ? '' : `<div class="form-tools"><div class="inmode" role="group" aria-label="How values are entered"><span class="inmode-l">Values from</span><button data-act="w-input" data-v="manual" aria-pressed="${S.wInput !== 'csv'}">Manual form</button><button data-act="w-input" data-v="csv" aria-pressed="${S.wInput === 'csv'}">CSV file</button></div></div>`}
@@ -822,7 +823,10 @@ function render() {
   if (fsig && m1) { for (const e of m1.querySelectorAll('[data-act],[data-field],[data-multi]')) if (focusSig(e) === fsig) { e.focus({ preventScroll: true }); break; } }
   S._viewKey = viewKey(); S._formKey = formKey();
 }
+// The list column (queries, resources, templates) can be collapsed to a thin strip.
+function catTogHTML(what) { return `<button class="cat-tog" data-act="cat-min" title="${S.catMin ? 'Show the ' + what : 'Hide the ' + what}" aria-label="${S.catMin ? 'Show the ' + what : 'Hide the ' + what}" aria-expanded="${!S.catMin}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${S.catMin ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6'}"/></svg><span class="cat-tog-l">${S.catMin ? esc(what) : ''}</span></button>`; }
 function renderInner() {
+  { const sh = document.querySelector('.shell'); if (sh) sh.classList.toggle('rail-min', !!S.railMin); const m = $('main'); if (m) m.classList.toggle('cat-min', !!S.catMin); }
   $('ctx').innerHTML = contextBarHTML();
   $('rail').innerHTML = railHTML();
   { const ub = $('updbar'); if (ub) ub.innerHTML = typeof updBarHTML === 'function' ? updBarHTML() : ''; }
@@ -860,6 +864,8 @@ function setOutMax(v) {
 // Esc in full screen is handled by the browser: drop back to the large view.
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && S.outMax === 'full') { S.outMax = 'big'; render(); } });
 const ACT = {
+  'rail-min': () => { S.railMin = !S.railMin; persist(); },
+  'cat-min': () => { S.catMin = !S.catMin; persist(); },
   'out-max': el => { setOutMax(el.dataset.v); },
   'row-add': el => { const form = formOf(el.dataset.form), k = el.dataset.k; if (!form) return false; const f = allFields(formFields(form)).find(x => x.k === k); form.values[k + '#n'] = String((f ? f.count : 0) + 1); if (form.errs) delete form.errs[k]; if (form.onChange) form.onChange(k); },
   'row-del': el => { const form = formOf(el.dataset.form), k = el.dataset.k, i = Number(el.dataset.i); if (!form) return false; const f = allFields(formFields(form)).find(x => x.k === k), n = f ? f.count : 0; shiftRows(form.values, k, i, n); shiftRows(form.other, k, i, n); if (form.errs) for (const e of Object.keys(form.errs)) if (e.startsWith(k + '[')) delete form.errs[e]; form.values[k + '#n'] = String(Math.max(0, n - 1)); if (form.onChange) form.onChange(k); },

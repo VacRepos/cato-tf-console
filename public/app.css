@@ -680,3 +680,27 @@ body.m-write{--accent-text:#fca5a5}
 .cc-row.on{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 8%,transparent)}
 .cc-row input{width:16px;height:16px;margin:2px 0 0;flex:none;accent-color:var(--accent)}
 .cc-b{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13.5px;overflow-wrap:anywhere}.cc-t{font-weight:600}
+
+/* Collapsible menu and list column */
+.brand{position:relative}
+.rail-tog,.cat-tog{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:none;border:1px solid var(--line);border-radius:6px;color:var(--ink-2);cursor:pointer;padding:3px;min-width:26px;min-height:26px}
+.rail-tog:hover,.cat-tog:hover{color:var(--ink);border-color:var(--ink-2)}
+.rail-tog svg,.cat-tog svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.brand .rail-tog{margin-left:auto;padding:3px !important}
+.pane.cat{position:relative}
+.pane.cat>.cat-tog{position:absolute;top:10px;right:10px;z-index:2}
+.pane.cat .wmode{margin-right:34px}
+.pane.cat>.pane-h:first-of-type{padding-right:36px}
+.shell.rail-min{grid-template-columns:60px 1fr}
+.shell.rail-min .rail{padding:12px 8px}
+.shell.rail-min .brand{flex-direction:column;padding:0 0 12px;gap:8px}
+.shell.rail-min .brand>div,.shell.rail-min .rail .lbl,.shell.rail-min .rail .n,.shell.rail-min .rail .foot{display:none}
+.shell.rail-min .brand .rail-tog{margin:0}
+.shell.rail-min .rail>button{justify-content:center;padding:10px 0}
+.cat-min .run{grid-template-columns:46px minmax(0,1fr) minmax(0,1.2fr)}
+.cat-min .pane.cat{padding:10px 6px;overflow:hidden;align-items:center}
+.cat-min .pane.cat>:not(.cat-tog){display:none}
+.cat-min .pane.cat>.cat-tog{position:static;flex-direction:column;padding:8px 4px;height:auto}
+.cat-min .cat-tog-l{writing-mode:vertical-rl;font-size:12px;font-weight:600;letter-spacing:.02em;white-space:nowrap}
+@media (max-width:1240px){.cat-min .run{grid-template-columns:46px minmax(0,1fr)}}
+@media (max-width:760px){.rail-tog{display:none}.shell.rail-min{grid-template-columns:1fr}.shell.rail-min .rail .lbl{display:inline}.cat-min .run{grid-template-columns:minmax(0,1fr)}.cat-min .pane.cat{align-items:flex-start}.cat-min .cat-tog-l{writing-mode:horizontal-tb}}

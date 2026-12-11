@@ -2,6 +2,10 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.17 — 2026-12-11
+- Collapse the left menu (to icons) and the list column (queries, resources, templates) to make room. The arrow buttons at their top do it; your choice is remembered.
+- Template run: a network range linked to a LAN interface shows “Put it on the native LAN of site” to move it in one click, and a gateway that's in the site's native range points to it.
+
 ## 0.4.16 — 2026-12-11
 - Network range in a template can sit on the native LAN of the site the template creates (the transit range), not only on a LAN interface. That's now the default link when the template creates a socket site; change it in the template (Interface ID) to put the range on a LAN interface instead.
 - Template runs check addresses before planning: a Routed range's gateway (next hop) must be inside the range of the LAN it's on (the site's native range, or the LAN interface's subnet), and a LAN interface's local IP inside its own subnet. Cato rejects both otherwise, part-way through the apply.
