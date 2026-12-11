@@ -306,19 +306,42 @@ const SITE_TYPES = ['cato_socket_site', 'cato_ipsec_site'];
 const hasSiteId = type => !!(S.schema && S.schema.resources[type] && S.schema.resources[type].block.attributes && S.schema.resources[type].block.attributes.site_id);
 function siteItemOf(items) { const s = items.filter(i => SITE_TYPES.includes(i.type)); return s.length === 1 ? s[0] : null; }
 function unlinkedSiteItems(items) { const site = siteItemOf(items); return site ? items.filter(i => i !== site && hasSiteId(i.type) && !String(i.values.site_id || '').trim()) : []; }
-// A network range in a template with one LAN interface sits on that interface.
+// Where a network range sits by default: the native LAN of the socket site the template creates
+// (the transit range, where the next hop lives). Without one, the template's only LAN interface.
+// Either can be changed in the template (Interface ID → link).
 function lanItemOf(items) { const l = items.filter(i => i.type === 'cato_lan_interface'); return l.length === 1 ? l[0] : null; }
-function unlinkedRangeItems(items) { const lan = lanItemOf(items); return lan ? items.filter(i => i.type === 'cato_network_range' && !String(i.values.interface_id || '').trim() && !String(i.values.interface_index || '').trim()) : []; }
+function rangeLinkOf(items) {
+  const s = items.filter(i => i.type === 'cato_socket_site'); if (s.length === 1) return { v: '@link:' + s[0].label + '#native', l: `the native LAN of ${s[0].label}` };
+  const lan = lanItemOf(items); return lan ? { v: '@link:' + lan.label, l: `the LAN interface ${lan.label}` } : null;
+}
+function unlinkedRangeItems(items) { return rangeLinkOf(items) ? items.filter(i => i.type === 'cato_network_range' && !String(i.values.interface_id || '').trim() && !String(i.values.interface_index || '').trim()) : []; }
 function autoLinkSites(items) {
-  const site = siteItemOf(items), list = unlinkedSiteItems(items), lan = lanItemOf(items), ranges = unlinkedRangeItems(items);
+  const site = siteItemOf(items), list = unlinkedSiteItems(items), rl = rangeLinkOf(items), ranges = unlinkedRangeItems(items);
   for (const i of list) i.values.site_id = '@link:' + site.label;
-  for (const i of ranges) i.values.interface_id = '@link:' + lan.label;
+  for (const i of ranges) i.values.interface_id = rl.v;
   return list.length + ranges.length;
 }
-// Ports in one template run: a LAN interface must not take the new site's native LAN port, and
-// two interfaces of the same site can't share a port.
+// IPv4 helpers for the checks below.
+const ip4 = s => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(s || '').trim()); return m && m.slice(1).every(x => +x < 256) ? ((+m[1] << 24) >>> 0) + (+m[2] << 16) + (+m[3] << 8) + +m[4] : null; };
+const cidr4 = s => { const m = /^([\d.]+)\/(\d{1,2})$/.exec(String(s || '').trim()); const b = m && ip4(m[1]), n = m ? +m[2] : -1; if (b === null || !m || n > 32) return null; const mask = n === 0 ? 0 : (0xffffffff << (32 - n)) >>> 0; return { net: (b & mask) >>> 0, mask }; };
+const inCidr = (ip, c) => { const a = ip4(ip), r = cidr4(c); return a === null || !r ? null : ((a & r.mask) >>> 0) === r.net; };
+// Ports and addresses in one template run, checked before planning:
+// - a LAN interface must not take the new site's native LAN port, and two interfaces can't share a port;
+// - a LAN interface's local IP sits inside its subnet;
+// - a Routed range's gateway (next hop) sits inside the subnet of the LAN interface it is on.
 function templatePortIssues(t, valsBy) {
   const errs = [], site = siteItemOf(t.items); if (!site) return errs;
+  for (const it of t.items) {
+    const v = valsBy[it.label] || {};
+    if (it.type === 'cato_lan_interface' && v.local_ip && v.subnet && inCidr(v.local_ip, v.subnet) === false) errs.push(`${it.label}.local_ip: ${v.local_ip} isn't inside its subnet ${v.subnet}.`);
+    if (it.type === 'cato_network_range' && v.range_type === 'Routed' && v.gateway) {
+      const link = /^@link:([^#]+)(#native)?$/.exec(String(v.interface_id || '')), tgt = link && t.items.find(i => i.label === link[1]);
+      const sv = valsBy[site.label] || {}, p = CTFC_FIELDS.portsFor(sv.connection_type), nativePort = sv['native_range.interface_index'] || (p && p.def);
+      const onNative = (tgt && link[2] && tgt === site) || (!tgt && v.interface_index && v.interface_index === nativePort);
+      const where = onNative ? { sub: sv['native_range.native_network_range'], name: 'the site’s native range' } : tgt && tgt.type === 'cato_lan_interface' ? { sub: (valsBy[tgt.label] || {}).subnet, name: `${tgt.label}’s subnet` } : null;
+      if (where && where.sub && inCidr(v.gateway, where.sub) === false) errs.push(`${it.label}.gateway: ${v.gateway} isn't inside ${where.name} (${where.sub}). For a Routed range the gateway is the next-hop router on the LAN the range is on (the transit range), so it must be an address in that subnet.`);
+    }
+  }
   const sv = valsBy[site.label] || {}, conn = sv.connection_type, p = CTFC_FIELDS.portsFor(conn), native = sv['native_range.interface_index'] || (p && p.def) || '';
   const used = {};
   for (const it of t.items) {
@@ -343,8 +366,8 @@ function templateRunHTML() {
     ${list.length ? list.map(x => `<button class="cat-item" data-act="trun-pick" data-id="${x.id}" aria-current="${!!t && t.id === x.id}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${x.items.map(i => esc(i.label)).join(' · ')}</span></button>`).join('') : '<p class="muted">No templates yet.</p>'}
     <button class="btn ghost sm" data-act="view" data-v="templates" style="margin-top:10px">Manage templates</button></section>`;
   if (!t) return `${pick}<section class="pane form"><div class="empty">${list.length ? 'Pick a template on the left to run it.' : 'Create a template first under Templates.'}</div></section>${outBackdropHTML()}<section class="pane out${outPaneClass()}" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section>`;
-  const R = S.trun, csv = R.input === 'csv', unl = unlinkedSiteItems(t.items), siteIt = siteItemOf(t.items), unr = unlinkedRangeItems(t.items), lanIt = lanItemOf(t.items);
-  const linkLines = [...unl.map(i => `<li><b>${esc(i.label)}</b> → Site ID: the new site (${esc(siteIt.label)})</li>`), ...unr.map(i => `<li><b>${esc(i.label)}</b> → Interface ID: the LAN interface ${esc(lanIt.label)}</li>`)];
+  const R = S.trun, csv = R.input === 'csv', unl = unlinkedSiteItems(t.items), siteIt = siteItemOf(t.items), unr = unlinkedRangeItems(t.items), rl = rangeLinkOf(t.items);
+  const linkLines = [...unl.map(i => `<li><b>${esc(i.label)}</b> → Site ID: the new site (${esc(siteIt.label)})</li>`), ...unr.map(i => `<li><b>${esc(i.label)}</b> → Interface ID: ${esc(rl.l)} <span class="muted">(change it in the template to put the range on a LAN interface instead)</span></li>`)];
   const linkCallout = linkLines.length ? `<div class="callout"><b>Some resources aren’t connected to the others in this template.</b><p>Without these links each run asks for the IDs (or fails). Link them and they’re filled in on every run:</p><ul class="m0">${linkLines.join('')}</ul><div class="btn-row"><button class="btn primary" data-act="tpl-autolink">Link ${linkLines.length === 1 ? 'it' : 'them'}</button></div></div>` : '';
   const items = t.items.map(it => {
     wantLookups(R.values[it.label]);
@@ -406,7 +429,7 @@ function runCsvCheck(t) {
       if (csvLookupsPending(values)) out.pending = true;
       const typed = { ...values }, rr = resolveCsvRefs(it.type, values, it.label + '.'); if (rr.pending) out.pending = true; errs.push(...rr.errs);
       const fl = writeFields(it.type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
-      for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}` + (k === 'site_id' && siteItemOf(t.items) ? ` (for the new site, use “Link them to ${siteItemOf(t.items).label}” above)` : !head.includes(`${it.label}.${k}`) ? ` (your file has no ${it.label}.${k} column: tick it in the column list and generate again, or add the column)` : ''));
+      for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}` + (k === 'site_id' && siteItemOf(t.items) ? ` (for the new site, use “Link them” at the top of this page)` : k === 'interface_id' && it.type === 'cato_network_range' && rangeLinkOf(t.items) ? ` (to put it on ${rangeLinkOf(t.items).l}, use “Link them” at the top of this page; no column needed)` : !head.includes(`${it.label}.${k}`) ? ` (your file has no ${it.label}.${k} column: tick it in the column list and generate again, or add the column)` : ''));
       errs.push(...csvValueErrors(fl, values, it.label + '.'));
       const tg = rowTargets(it.type, values, typed, it.label + ' › '); targets.refs.push(...tg.refs); targets.ports.push(...tg.ports);
       return { type: it.type, item: it.label, vals: res.vals, raw: values };
@@ -423,7 +446,8 @@ function runCsvHTML(t) {
 }
 // Turns "@link:<item>" into a Terraform reference to that item's resource in the same deployment.
 function resolveLinks(v, prefix, items) {
-  if (isLink(v)) { const it = items.find(i => i.label === v.slice(6)); return it ? '${' + `${it.type}.${prefix}_${it.label}.id` + '}' : ''; }
+  // "@link:<item>" → its ID; "@link:<site>#native" → the ID of that site's native LAN interface.
+  if (isLink(v)) { const [label, part] = v.slice(6).split('#'), it = items.find(i => i.label === label); return it ? '${' + `${it.type}.${prefix}_${it.label}.${part === 'native' ? 'native_range.interface_id' : 'id'}` + '}' : ''; }
   if (Array.isArray(v)) return v.map(x => resolveLinks(x, prefix, items));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolveLinks(x, prefix, items)]));
   return v;

@@ -235,6 +235,7 @@
     cato_network_range: { on: 'range_type', label: 'Range type',
       need: { Routed: ['gateway'], VLAN: ['vlan'] },
       only: { gateway: ['Routed'], internet_only: ['Routed'], vlan: ['VLAN'], 'dhcp_settings.': ['Native', 'VLAN'] },
+      tips: { gateway: 'The next-hop router: an address inside the range of the LAN it sits on (usually the site’s native/transit range)' },
       // Cato needs to know which LAN interface the range is on: its ID, or its port.
       oneOf: [{ keys: ['interface_id', 'interface_index'], note: 'Set Interface ID or Interface index', msg: 'Say which LAN interface this range is on: Interface ID (or link it to the LAN interface) or Interface index (its port)' }] },
     // A LAN-type interface needs its own IP and subnet; Cato rejects it with them empty.
@@ -250,8 +251,9 @@
     for (const f of fields) {
       const rel = f.rel ? f.rel.join('.') : f.k.slice(pre.length), only = onlyFor(rel), need = needFor(rel);
       if (known && only && !only.includes(v)) continue;                       // not used for this type
-      if (known && need.includes(v)) { out.push({ ...f, req: true, reqInGroup: true, whenNote: `Required for ${v} ranges` }); continue; }
-      if (!known && (need.length || only)) { out.push({ ...f, whenNote: need.length ? `Required when ${w.label} is ${need.length > 3 ? 'a LAN type' : need.join(' or ')}` : `Only used when ${w.label} is ${only.join(' or ')}` }); continue; }
+      const tip = (w.tips || {})[rel];
+      if (known && need.includes(v)) { out.push({ ...f, req: true, reqInGroup: true, whenNote: `Required for ${v} ranges${tip ? '. ' + tip : ''}` }); continue; }
+      if (!known && (need.length || only)) { out.push({ ...f, whenNote: (need.length ? `Required when ${w.label} is ${need.length > 3 ? 'a LAN type' : need.join(' or ')}` : `Only used when ${w.label} is ${only.join(' or ')}`) + (tip ? '. ' + tip : '') }); continue; }
       out.push(f);
     }
     for (const g of w.oneOf || []) for (const f of out) { const rel = f.rel ? f.rel.join('.') : f.k.slice(pre.length); if (g.keys.includes(rel)) { f.oneOf = { keys: g.keys, msg: g.msg }; f.whenNote = f.whenNote || g.note; } }

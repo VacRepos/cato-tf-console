@@ -2,6 +2,13 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.16 — 2026-12-11
+- Network range in a template can sit on the native LAN of the site the template creates (the transit range), not only on a LAN interface. That's now the default link when the template creates a socket site; change it in the template (Interface ID) to put the range on a LAN interface instead.
+- Template runs check addresses before planning: a Routed range's gateway (next hop) must be inside the range of the LAN it's on (the site's native range, or the LAN interface's subnet), and a LAN interface's local IP inside its own subnet. Cato rejects both otherwise, part-way through the apply.
+
+## 0.4.15 — 2026-12-11
+- Template CSV errors for a network range with no interface now point to “Link them” on the run page, instead of asking for a column.
+
 ## 0.4.14 — 2026-12-11
 - Destroying a site (or a deployment with a site) no longer destroys its LAN/WAN interfaces and ranges one by one first. Cato deletes them with the site, and some can't be removed on their own (a socket's native LAN port can't be disabled), which made the destroy fail. Terraform stops tracking them and only the site is deleted. Discarding the plan puts everything back.
 - States: Forget… stops managing a resource here (removed from Terraform), without changing anything in Cato.

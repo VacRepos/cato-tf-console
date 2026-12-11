@@ -592,6 +592,13 @@ function formFields(form) {
     const m = /^(.*)_id$/.exec(f.path[f.path.length - 1]);
     if (!m || f.type === 'json' || f.type === 'lines' || f.type === 'rows' || f.type === 'multi') continue;
     const re = new RegExp(`^cato_(?:[a-z0-9]+_)*${m[1]}$`);
+    // A network range sits on a LAN interface: one from this template, or the native LAN of the site it creates.
+    if (form.type === 'cato_network_range' && f.k === 'interface_id') {
+      f.links = [...form.linkItems.filter(i => i.type === 'cato_socket_site').map(i => ({ v: '@link:' + i.label + '#native', l: `Use the native LAN of “${i.label}” (the site’s native range) from this template` })),
+        ...form.linkItems.filter(i => i.type === 'cato_lan_interface').map(i => ({ v: '@link:' + i.label, l: `Use “${i.label}” (LAN interface) from this template` }))];
+      if (!f.links.length) delete f.links;
+      continue;
+    }
     const c = form.linkItems.filter(i => i.label !== form.self && re.test(i.type));
     if (c.length) f.links = c.map(i => ({ v: '@link:' + i.label, l: `Use “${i.label}” (${wInfo(i.type).name}) from this template` }));
   }

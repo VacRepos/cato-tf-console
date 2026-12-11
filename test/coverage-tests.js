@@ -117,7 +117,7 @@ t('network range: Routed needs a gateway, VLAN a VLAN ID, and settings for other
   eq(run('VLAN').errs, { vlan: 'Required' });
   eq(run('Direct', { gateway: '10.0.0.1', vlan: '5' }).vals, vals('Direct'), 'gateway and VLAN are dropped for Direct');
   const g = writeForm('cato_network_range', {}).find(f => f.k === 'gateway');
-  eq([g.req, g.whenNote], [false, 'Required when Range type is Routed']);
+  eq([g.req, g.whenNote], [false, 'Required when Range type is Routed. The next-hop router: an address inside the range of the LAN it sits on (usually the site’s native/transit range)']);
 });
 t('network range must say which LAN interface it is on; a link counts', () => {
   const run = x => F.assemble(writeForm('cato_network_range', x), f => x[f.k]);
