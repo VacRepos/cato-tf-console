@@ -25,6 +25,13 @@ function start(port) {
           const from = body.variables.from || 0, lim = body.variables.limit || 1000;
           return send(200, { data: { entityLookup: { items: all.slice(from, from + lim), total: all.length } } });
         }
+        if (body.variables.type === 'networkInterface') {
+          // A site's LAN interfaces: needs the site as parent; names repeat across sites.
+          const site = body.variables.entityInput && body.variables.entityInput.id;
+          if (!site) return send(200, { errors: [{ message: 'networkInterface lookup needs a site' }], data: null });
+          const items = ['LAN 01', 'LAN 02'].map((n, i) => ({ entity: { id: site + '0' + (i + 1), name: n, type: 'networkInterface' } }));
+          return send(200, { data: { entityLookup: { items, total: items.length } } });
+        }
         const items = ['LAB-Core', 'LAB-Edge-01', 'LAB-Edge-02'].filter(n => !body.variables.search || n.includes(body.variables.search)).map((n, i) => ({ entity: { id: String(1000 + i), name: n, type: body.variables.type }, description: 'Lab site ' + i }));
         return send(200, { data: { entityLookup: { items, total: items.length } } });
       }

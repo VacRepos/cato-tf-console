@@ -160,11 +160,12 @@ function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr,
   const c = check, bad = c.rows.filter(r => r.errs.length);
   return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
     ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Pick the columns you want, generate the CSV, fill in one row per resource, then upload it.</div>'}
-    <div class="csv-btns"><button class="btn primary" data-act="${genAct}">⬇ Generate CSV</button><label class="btn">⬆ Upload CSV<input type="file" accept=".csv,text/csv" ${fileAttr} hidden></label><span class="csv-file">${has ? esc(name || 'pasted.csv') : 'No file yet'}</span>${has ? `<button class="btn ghost sm" data-act="csv-clear">Remove</button>` : ''}</div>
+    <div class="csv-btns"><button class="btn primary" data-act="${genAct}">⬇ Generate CSV</button><button class="btn" data-act="xlsx-gen" data-kind="${genAct === 'w-csv-gen' ? 'w' : 'tpl'}" title="An Excel file with a dropdown in every column that has a fixed list, and a Help sheet">⬇ Excel with dropdowns</button><label class="btn">⬆ Upload CSV or Excel<input type="file" accept="${UPLOAD_ACCEPT}" ${fileAttr} hidden></label><span class="csv-file">${has ? esc(name || 'pasted.csv') : 'No file yet'}</span>${has ? `<button class="btn ghost sm" data-act="csv-clear">Remove</button>` : ''}</div>
     <div class="csv-cols">${pickKey ? csvPickerHTML(pickKey, cols) : `<span class="csv-cols-h">Columns <span class="muted">(${cols.length}, <b>bold</b> = needs a value in every row)</span></span><div class="cols">${cols.map(x => `<code class="${x.req ? 'rq' : ''}">${esc(x.c)}</code>`).join('')}</div>`}<span class="tagline">${note}</span></div>
     <details data-csvopen="${esc(openKey)}"${openVal ? ' open' : ''}><summary>Paste or edit the CSV text</summary><textarea ${textAttr} rows="6" spellcheck="false" aria-label="CSV text">${esc(textVal)}</textarea></details>
     ${has ? `<div class="csv-res">${c.errors.map(e => `<div class="errbox">${esc(e)}</div>`).join('')}
-      ${c.pending ? '<p class="muted">Checking states with Cato…</p>' : `<p><b>${c.rows.length}</b> row${c.rows.length === 1 ? '' : 's'} → <b>${c.rows.length * units}</b> resource${c.rows.length * units === 1 ? '' : 's'}. ${bad.length ? `<span class="st-bad">${bad.length} row${bad.length === 1 ? '' : 's'} need fixing.</span>` : c.rows.length ? '<span class="st-ok">All rows look complete.</span>' : ''}</p>
+      ${c.pending ? '<p class="muted">Looking up names and states in Cato…</p>' : `<p><b>${c.rows.length}</b> row${c.rows.length === 1 ? '' : 's'} → <b>${c.rows.length * units}</b> resource${c.rows.length * units === 1 ? '' : 's'}. ${bad.length ? `<span class="st-bad">${bad.length} row${bad.length === 1 ? '' : 's'} need fixing.</span>` : c.rows.length ? '<span class="st-ok">All rows look complete.</span>' : ''}</p>
+      ${!bad.length && !c.errors.length && !c.pending ? confirmHTML(c) : ''}
       ${bad.length ? `<ul class="rowerrs">${bad.slice(0, 12).map(r => `<li><b>Row ${r.rowNo}${r.name ? ` (${esc(r.name)})` : ''}:</b> ${r.errs.slice(0, 4).map(esc).join('; ')}${r.errs.length > 4 ? ` +${r.errs.length - 4} more` : ''}</li>`).join('')}${bad.length > 12 ? `<li>…and ${bad.length - 12} more rows</li>` : ''}</ul>` : ''}`}</div>` : ''}
   </div>`;
 }
@@ -174,12 +175,67 @@ function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr,
 // defaults: a cell left empty keeps the form's value.
 Object.assign(S, { wInput: 'manual', wCsv: { text: '', name: '', check: null, open: false } });
 const STATE_NOTE = 'Needed when the country has states (e.g. US)';
+// IDs from Cato (sites, hosts, a site's LAN interfaces…): a CSV cell may hold the name instead,
+// and it is looked up in the account. Unknown or shared names are row errors.
+const REF_NAME = { site: 'site', host: 'host', vpnUser: 'VPN user', networkInterface: 'LAN interface', siteRange: 'network range', admin: 'admin', dhcpRelayGroup: 'DHCP relay group' };
+function refHint(f) { return `${(REF_NAME[f.ref] || 'item').replace(/^./, c => c.toUpperCase())} name or ID: looked up in Cato${f.refSite ? ' (in the row’s site)' : ''}`; }
+function refExample() { return ''; }   // never a sample site: the site must be chosen on purpose
+// What a row will touch in Cato that already exists (sites, hosts, interfaces) and the ports it uses.
+// Rows that touch something must be ticked before they are planned.
+const PORT_FIELD = /(^|\.)(interface_id|interface_index)$/;
+function rowTargets(type, values, typed, prefix) {
+  const out = { refs: [], ports: [] };
+  for (const f of allFields(writeFields(type, values))) {
+    const v = String(values[f.k] ?? '').trim(); if (!v || isLink(v)) continue;
+    if (f.src === 'ref') { const o = (f.opts || []).find(x => x.v === v); out.refs.push({ what: REF_NAME[f.ref] || 'item', label: prefix + f.label, id: v, name: o ? o.n : '', typed: String(typed[f.k] ?? '') }); }
+    else if (PORT_FIELD.test(f.k)) out.ports.push(`${prefix}${f.label}: ${v}`);
+  }
+  return out;
+}
+S.csvOk = S.csvOk || new Set();
+const rowKey = (name, t) => JSON.stringify([name, t.refs.map(r => r.id), t.ports]);
+const rowNeedsOk = r => r.targets && r.targets.refs.length;
+const rowsToPlan = c => c.rows.filter(r => !rowNeedsOk(r) || S.csvOk.has(r.ckey));
+function confirmHTML(c) {
+  const need = c.rows.filter(rowNeedsOk); if (!need.length) return '';
+  const ok = need.filter(r => S.csvOk.has(r.ckey)).length;
+  return `<div class="csv-confirm"><div class="cc-h"><h4>Check before planning</h4><span class="${ok === need.length ? 'st-ok' : 'st-warn'}">${ok} of ${need.length} row${need.length === 1 ? '' : 's'} confirmed</span><span class="grow"></span><button type="button" class="linkbtn" data-act="csvok-all">Confirm all</button><span aria-hidden="true">|</span><button type="button" class="linkbtn" data-act="csvok-none">Clear</button></div>
+    <p class="tagline">These rows change things that already exist in this account. Check each site (as Cato names it) and the ports, then tick the rows to apply. Unticked rows are left out of the plan.</p>
+    <div class="cc-list">${need.map(r => `<label class="cc-row${S.csvOk.has(r.ckey) ? ' on' : ''}"><input type="checkbox" aria-label="Apply row ${r.rowNo}" data-act="csvok" data-ck="${esc(r.ckey)}"${S.csvOk.has(r.ckey) ? ' checked' : ''}><span class="cc-b"><span class="cc-t">Row ${r.rowNo} · <span class="mono">${esc(r.name)}</span></span>${r.targets.refs.map(x => `<span>${esc(x.label)}: <b>${esc(x.name || 'Unknown ' + x.what)}</b> <span class="mono muted">(${esc(x.what)} ${esc(x.id)})</span>${x.typed && x.typed !== x.id && x.typed !== x.name && x.typed !== `${x.name} (${x.id})` ? ` <span class="muted">you entered “${esc(x.typed)}”</span>` : ''}</span>`).join('')}${r.targets.ports.length ? `<span class="mono">${r.targets.ports.map(esc).join(' · ')}</span>` : ''}</span></label>`).join('')}</div></div>`;
+}
+Object.assign(ACT, {
+  'csvok': el => { const k = el.dataset.ck; if (S.csvOk.has(k)) S.csvOk.delete(k); else S.csvOk.add(k); },
+  'csvok-all': () => { const c = S.wmode === 'template' && S.trun ? runCsvCheck(runTpl()) : singleCsvCheck(S.wType); c.rows.filter(rowNeedsOk).forEach(r => S.csvOk.add(r.ckey)); },
+  'csvok-none': () => { S.csvOk.clear(); }
+});
+function resolveCsvRefs(type, values, prefix) {
+  const errs = []; let pending = false;
+  for (let pass = 0; pass < 2; pass++) {          // a second pass after the site, for per-site lists
+    for (const f of allFields(writeFields(type, values))) {
+      if (f.src !== 'ref') continue;
+      const v = String(values[f.k] ?? '').trim(); if (!v || isLink(v)) continue;
+      if (f.loading) { pending = true; continue; }
+      if (f.opts.some(o => o.v === v)) continue;
+      const pid = /\(([^()]+)\)\s*$/.exec(v);                   // "Name (ID)" from the Excel dropdown
+      if (pid && f.opts.some(o => o.v === pid[1])) { values[f.k] = pid[1]; continue; }
+      const m = f.opts.filter(o => o.n && o.n.toLowerCase() === v.toLowerCase());
+      if (m.length === 1) { values[f.k] = m[0].v; continue; }
+      if (pass === 0 || f.type !== 'choice') continue;
+      const what = REF_NAME[f.ref] || 'item';
+      if (f.refErr) errs.push(`${prefix}${f.k}: couldn't load the ${what} list from Cato to look up “${v}”. Use the ID, or try again.`);
+      else if (m.length > 1) errs.push(`${prefix}${f.k}: ${m.length} ${what}s are named “${v}”. Use the ID instead.`);
+      else if (!/^\d+$/.test(v)) errs.push(`${prefix}${f.k}: no ${what} named “${v}”${f.refSite ? ' in that site' : ' in this account'}.`);
+      else errs.push(`${prefix}${f.k}: no ${what} with ID ${v}${f.refSite ? ' in that site' : ' in this account'}.`);
+    }
+  }
+  return { errs, pending };
+}
 function singleCsvColumns(type) {
   const cols = [{ c: 'terraform_name', label: 'Terraform name', req: true, group: 'Basics' }];
   const fields = writeFields(type, S.wvalues).filter(f => f.type !== 'json' && f.type !== 'rows' && f.ph !== 'Set by Cato');
   for (const f of fields) {
     const v = S.wvalues[f.k], has = v !== undefined && v !== '';
-    cols.push({ c: f.k, label: f.label, req: f.req && !has, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: has ? 'Form value used when left empty' : '', ex: has ? v : '' });
+    cols.push({ f, c: f.k, label: f.label, req: f.req && !has, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Form value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? v : f.src === 'ref' ? refExample(f) : '' });
   }
   return cols;
 }
@@ -203,10 +259,12 @@ function singleCsvCheck(type) {
     else if (taken.has(`${type}.${name}`)) errs.push(`${type}.${name} already exists in this account`);
     names.add(name);
     if (csvLookupsPending(values)) out.pending = true;
+    const typed = { ...values }, rr = resolveCsvRefs(type, values, ''); if (rr.pending) out.pending = true; errs.push(...rr.errs);
     const fl = writeFields(type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
     for (const [k, e] of Object.entries(res.errs)) errs.push(`${k}: ${e}`);
     errs.push(...csvValueErrors(fl, values, ''));
-    out.rows.push({ rowNo: ri + 2, name, vals: res.vals, errs });
+    const targets = rowTargets(type, values, typed, '');
+    out.rows.push({ rowNo: ri + 2, name, vals: res.vals, errs, targets, ckey: rowKey(name, targets) });
   });
   return (C.check = out);
 }
@@ -218,16 +276,18 @@ function singleCsvHTML(type) {
 async function sPlanCsv() {
   const type = S.wType, c = singleCsvCheck(type);
   if (c.empty) { toast('CSV is required to continue.'); render(); return; }
-  if (c.pending) { toast('Still checking states with Cato. Try again in a moment.'); return; }
+  if (c.pending) { toast('Still looking up names and states in Cato. Try again in a moment.'); return; }
   if (c.errors.length || !c.rows.length || c.rows.some(r => r.errs.length)) { toast('Fix the CSV rows first.'); render(); return; }
+  const go = rowsToPlan(c);
+  if (!go.length) { toast('Tick the rows to apply under “Check before planning”.'); return; }
   const name = `csv_${type.replace(/^cato_/, '')}_${csvStamp()}`.slice(0, 64);
-  const resources = c.rows.map(r => ({ type, label: r.name, values: r.vals }));
+  const resources = go.map(r => ({ type, label: r.name, values: r.vals }));
   S.wbusy = `Running terraform plan for ${resources.length} resource${resources.length === 1 ? '' : 's'}…`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
   try { const r = await api('POST', '/api/tf/plan-run', { acct: S.acct, key: S.key, name, resources, meta: { source: 'csv', templateName: wInfo(type).name, rows: resources.length } }); if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`; }
   catch (e) { S.wErr = e.message; }
   S.wbusy = null; render();
 }
-function readSingleCsv(f) { const r = new FileReader(); r.onload = () => { S.wCsv.text = String(r.result); S.wCsv.name = f.name; S.wCsv.check = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
+async function readSingleCsv(f) { try { S.wCsv.text = await fileToText(f); S.wCsv.name = f.name; S.wCsv.check = null; render(); toast(`Loaded ${f.name}`); } catch (e) { toast(e.message); } }
 
 /* ---------- template run (Write mode) ---------- */
 function startRun(tplId) {
@@ -277,7 +337,7 @@ function runCsvColumns(t) {
     for (const f of fields) {
       if (f.type === 'json' || f.type === 'rows' || f.ph === 'Set by Cato' || isLink(pre[f.k])) continue;
       const has = pre[f.k] !== undefined && pre[f.k] !== '';
-      cols.push({ c: `${it.label}.${f.k}`, label: f.label, req: f.req && !has, section: `${it.label} · ${rname}`, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: has ? 'Template value used when left empty' : '', ex: has ? pre[f.k] : '' });
+      cols.push({ f, c: `${it.label}.${f.k}`, label: f.label, req: f.req && !has, section: `${it.label} · ${rname}`, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Template value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? pre[f.k] : f.src === 'ref' ? refExample(f) : '' });
     }
   }
   return cols;
@@ -298,19 +358,21 @@ function runCsvCheck(t) {
   const names = new Set();
   rows.slice(1).forEach((r, ri) => {
     const rowNo = ri + 2, get = c => { const i = head.indexOf(c); return i < 0 ? '' : (r[i] || '').trim(); };
-    const name = get('run_name'), errs = [];
+    const name = get('run_name'), errs = [], targets = { refs: [], ports: [] };
     if (!LABEL_OK.test(name)) errs.push('run_name must start with a letter or _ and use letters, numbers, _ or -');
     else if (names.has(name)) errs.push(`run_name ${name} is used twice`); names.add(name);
     const items = t.items.map(it => {
       const values = clone(R.values[it.label]);
       for (const h of head) if (h.startsWith(it.label + '.')) { const v = get(h); if (v !== '') values[h.slice(it.label.length + 1)] = v; }
       if (csvLookupsPending(values)) out.pending = true;
+      const typed = { ...values }, rr = resolveCsvRefs(it.type, values, it.label + '.'); if (rr.pending) out.pending = true; errs.push(...rr.errs);
       const fl = writeFields(it.type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
       for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}`);
       errs.push(...csvValueErrors(fl, values, it.label + '.'));
+      const tg = rowTargets(it.type, values, typed, it.label + ' › '); targets.refs.push(...tg.refs); targets.ports.push(...tg.ports);
       return { type: it.type, item: it.label, vals: res.vals };
     });
-    out.rows.push({ rowNo, name, items, errs });
+    out.rows.push({ rowNo, name, items, errs, targets, ckey: rowKey(name, targets) });
   });
   return (R.check = out);
 }
@@ -332,11 +394,13 @@ async function tPlan() {
   if (R.input === 'csv') {
     const c = runCsvCheck(t);
     if (c.empty) { toast('CSV is required to continue.'); render(); return; }
-    if (c.pending) { toast('Still checking states with Cato. Try again in a moment.'); return; }
+    if (c.pending) { toast('Still looking up names and states in Cato. Try again in a moment.'); return; }
     if (c.errors.length || !c.rows.length || c.rows.some(r => r.errs.length)) { toast('Fix the CSV rows first.'); render(); return; }
     name = `${slug(t.name) || 'template'}_${csvStamp()}`.replace(/^(\d)/, '_$1');
-    resources = c.rows.flatMap(r => r.items.map(x => ({ type: x.type, label: `${r.name}_${x.item}`, values: resolveLinks(x.vals, r.name, t.items) })));
-    rows = c.rows.length;
+    const go = rowsToPlan(c);
+    if (!go.length) { toast('Tick the rows to apply under “Check before planning”.'); return; }
+    resources = go.flatMap(r => r.items.map(x => ({ type: x.type, label: `${r.name}_${x.item}`, values: resolveLinks(x.vals, r.name, t.items) })));
+    rows = go.length;
   } else {
     R.errs = {};
     if (!LABEL_OK.test(R.name || '')) R.errs._name = 'Start with a letter or _, then letters, numbers, _ or -';
@@ -500,4 +564,54 @@ document.addEventListener('toggle', e => {
   if (d.csvopen === 'single') S.wCsv.open = e.target.open;
   if (d.tplopt !== undefined) S.tplOpen[d.tplopt + ':opt'] = e.target.open;
 }, true);
-function readRunCsv(f) { const r = new FileReader(); r.onload = () => { S.trun.csvText = String(r.result); S.trun.csvName = f.name; S.trun.check = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
+async function readRunCsv(f) { try { S.trun.csvText = await fileToText(f); S.trun.csvName = f.name; S.trun.check = null; render(); toast(`Loaded ${f.name}`); } catch (e) { toast(e.message); } }
+
+/* ---------- Excel with dropdowns (every Generate CSV) ----------
+   Same columns as the CSV (the ones picked). Every column with a fixed list from Cato gets a
+   dropdown; sites come as "Name (ID)" so the one picked is unmistakable; IDs nobody can know
+   (a site's LAN interface) are looked up from the name when the file is uploaded. */
+const BOOL_LIST = ['true', 'false'];
+function allZones() { return [...new Set(Object.values((S.geo && S.geo.zones) || {}).flat())].sort(); }
+function allPorts() { const P = CTFC_FIELDS.PORTS || {}, s = new Set(); Object.values(P).forEach(p => p.ports.forEach(x => s.add(x))); ['LAN1', 'LAN2', 'WAN1', 'WAN2'].forEach(x => s.add(x)); return [...s]; }
+function favStates() { const L = S.lookups['countryState|*'], favs = favCountries(); return L && L.status === 'ok' ? L.items.filter(o => favs.some(c => o.v.startsWith(c + '-'))).map(o => o.v) : []; }
+const cleanDesc = d => String(d || '').replace(/\s*\((?:https?:[^)]*)\)/g, '').replace(/\s+/g, ' ').trim();
+function xlsxColumn(col) {
+  const f = col.f, req = !!col.req;
+  let list = null, strict = true, allowed = '';
+  if (f) {
+    if (f.type === 'bool') { list = BOOL_LIST; allowed = 'true or false'; }
+    else if (f.src === 'country') { list = ((S.geo && S.geo.countries) || []).map(([c]) => c); allowed = 'Two-letter country code, e.g. US. Pick from the dropdown.'; }
+    else if (f.src === 'timezone') { list = allZones(); allowed = 'A time zone in the row’s country, e.g. America/Chicago. Pick from the dropdown.'; }
+    else if (f.src === 'state') { list = favStates(); strict = false; allowed = `State code in the row’s country, e.g. US-IL. The dropdown lists your starred countries (${favCountries().join(', ')}); other countries’ codes are accepted.`; }
+    else if (f.src === 'port') { list = allPorts(); strict = false; allowed = 'A port of the socket model in Connection type (X1500: LAN1, LAN2…; X1600/X1700: INT_1, INT_2…).'; }
+    else if (f.src === 'ref' && f.refSite) { allowed = 'Name of one of the row’s site’s LAN interfaces (e.g. LAN 01), or its ID. Looked up in Cato when you upload; leave empty to use Interface index instead.'; }
+    else if (f.src === 'ref') { list = (f.opts || []).map(o => o.l); strict = false; allowed = `Pick the ${REF_NAME[f.ref] || 'item'} from the dropdown (Name (ID)), or type its ID. You confirm each row before anything is planned.`; }
+    else if (f.type === 'choice' && f.opts && f.opts.length) { list = f.opts.map(o => o.v); strict = f.strict !== false; allowed = list.length <= 20 ? list.join(', ') : `${list.length} values: pick from the dropdown.`; }
+    else if (f.type === 'multi') allowed = 'One or more of: ' + f.opts.join(', ') + ' (separate with commas).';
+    else if (f.type === 'lines') allowed = 'One or more values, separated by commas.';
+    else if (f.type === 'rows') allowed = 'A list, written as JSON, e.g. [{"id":"123"}].';
+    else if (f.type === 'number') allowed = f.entry || 'A number.';
+    else allowed = f.entry || '';
+  } else if (/^(terraform_name|run_name)$/.test(col.c)) allowed = 'A short unique name for this row: letters, numbers, _ or -, starting with a letter. It names the resource in Terraform.';
+  if (list && !list.length) list = null;
+  const what = [col.label, f && cleanDesc(f.help) && cleanDesc(f.help) !== col.label ? cleanDesc(f.help) : ''].filter(Boolean).join(': ');
+  const notes = [col.note, col.hint].filter(Boolean).join('. ');
+  return { name: col.c, req, list, strict, prompt: `${req ? 'Required. ' : ''}${allowed || col.label}`, help: [col.section || col.group || '', what, allowed, notes] };
+}
+const waitIdle = async (ms = 15000) => { const t = Date.now(); while (Object.values(S.lookups).some(l => l && l.status === 'loading') && Date.now() - t < ms) await new Promise(r => setTimeout(r, 200)); };
+Object.assign(ACT, {
+  'xlsx-gen': async el => {
+    const kind = el.dataset.kind; toast('Building the Excel file…');
+    ensureLookup('countryState', 'country', 'US');
+    const build = () => {
+      if (kind === 'r') { const o = curOp(), cols = csvChosen('r:' + o.p, readCsvColumns(o)); return { cols, ex: cols.map(c => readCsvExample(c.f)), file: opInfo(o).id.replace(/\./g, '_') + '_rows.xlsx', title: `Read query: ${opInfo(o).name}` }; }
+      if (kind === 'w') { const type = S.wType, all = singleCsvColumns(type), cols = csvChosen('w:' + type, all); return { cols, ex: [S.wLabel || suggestLabel() || 'example_1', ...cols.slice(1).map(c => c.ex ?? '')], file: `${type.replace(/^cato_/, '')}_rows.xlsx`, title: `${wInfo(type).name}: one row per resource` }; }
+      const t = runTpl(), cols = csvChosen('tpl:' + t.id, runCsvColumns(t)); return { cols, ex: ['example_1', ...cols.slice(1).map(c => c.ex ?? '')], file: `${slug(t.name) || 'template'}_runs.xlsx`, title: `Template “${t.name}”: one row per deployment` };
+    };
+    build(); await waitIdle();                    // let the site, state… lists arrive from Cato
+    const b = build(), data = CTFC_XLSX.workbook({ columns: b.cols.map(xlsxColumn), example: b.ex, title: b.title });
+    const url = URL.createObjectURL(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const a = document.createElement('a'); a.href = url; a.download = b.file; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('Downloaded the Excel file. Fill in the Rows sheet (the Help sheet explains each column), then upload it here.');
+  }
+});

@@ -670,3 +670,13 @@ body.m-write{--accent-text:#fca5a5}
 .cp-sec>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:10px 14px;cursor:pointer}
 .cp-sec-t{font-weight:700;font-size:15px}.cp-sec>summary .muted{font-size:12.5px}
 .cp-sec-b{display:grid;gap:14px;padding:2px 14px 14px;min-width:0}
+/* Check before planning (CSV rows that touch existing sites) */
+.csv-confirm{display:grid;gap:8px;margin-top:10px;padding:12px;border:1px solid var(--warn);border-radius:var(--radius);background:color-mix(in srgb,var(--warn) 7%,transparent);min-width:0}
+.cc-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}.cc-h h4{font-size:14px}
+.cc-tbl td{vertical-align:top}.cc-tbl tr.cc-on td{background:color-mix(in srgb,var(--ok) 8%,transparent)}
+.cc-tbl input{width:16px;height:16px;accent-color:var(--accent)}
+.cc-list{display:grid;gap:6px}
+.cc-row{display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--field);cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400;margin:0;min-width:0}
+.cc-row.on{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 8%,transparent)}
+.cc-row input{width:16px;height:16px;margin:2px 0 0;flex:none;accent-color:var(--accent)}
+.cc-b{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13.5px;overflow-wrap:anywhere}.cc-t{font-weight:600}

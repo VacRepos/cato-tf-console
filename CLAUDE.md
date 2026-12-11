@@ -14,6 +14,7 @@ Read docs/PROJECT.md first. It has the decisions, architecture and roadmap.
   - account and mode always visible in the top bar
   - things must fit at 390, 768, 1100 and 1440 px widths
   - plain-English labels and messages
+- **Site IDs are never auto-filled.** CSV/Excel rows that touch an existing site must be confirmed row by row (Check before planning). IDs nobody can know (e.g. a site's LAN interface) may be looked up from names.
 - **No JSON boxes.** Every read and write option must be a form box; `test/coverage-tests.js` enforces it. A new field kind needs a form control, not a JSON fallback.
 - **Before committing:** run `npm test` and check the screens at those widths.
 - **Commit messages:** short summary, then what changed and why.

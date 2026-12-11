@@ -2,6 +2,13 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.9 — 2026-12-11
+- Excel with dropdowns: next to every Generate CSV there's now an Excel file. Every column with a fixed list from Cato has a dropdown (socket models, site types, countries, states, time zones, LAN destination types, range types, ports, your sites…), selecting a cell shows what to enter, and a Help sheet explains every column. Upload the .xlsx straight back; CSV still works.
+- Sites in a CSV or Excel file are picked as “Name (ID)” from the dropdown, or typed as an ID or exact name. They are never filled in for you.
+- Check before planning: rows that change an existing site list the site as Cato names it and the ports they use. Tick each row to apply; unticked rows are left out of the plan.
+- IDs nobody can know are looked up: a network range's LAN interface can be given by its name (e.g. LAN 01) and is found in that row's site. In the form, that field lists the site's LAN interfaces.
+- The resource and query lists can now collapse a group (e.g. Sites) even when the item you have open is in it.
+
 ## 0.4.8 — 2026-12-11
 - Template CSVs: the column picker has one section per resource in the template (e.g. site · Socket site), each grouped the same way as a single resource (Basics, Native range, Site location…), with its own Add all optional / Required only.
 - The column picker now always starts open, and its blocks show an arrow so it's clear they open and close.

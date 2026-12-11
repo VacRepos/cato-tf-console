@@ -120,8 +120,11 @@
 
   // ID boxes that can be a live list from Cato (entityLookup), by field or parent name.
   const ENTITY_PARENT = { site: 'site', host: 'host', users: 'vpnUser', user: 'vpnUser', vpn_user: 'vpnUser', network_interface: 'networkInterface', site_network_subnet: 'siteRange', admin: 'admin', dhcp_relay_group: 'dhcpRelayGroup' };
-  function entityFor(path) {
+  // A network range's interface is one of its site's LAN interfaces: listed per site.
+  const ENTITY_IN_SITE = { cato_network_range: { interface_id: 'networkInterface' } };
+  function entityFor(path, resource) {
     const n = path[path.length - 1], parent = path[path.length - 2];
+    if (path.length === 1 && ENTITY_IN_SITE[resource] && ENTITY_IN_SITE[resource][n]) return ENTITY_IN_SITE[resource][n];
     if (n === 'site_id') return 'site';
     if (n === 'host_id') return 'host';
     if (n === 'id' && parent && ENTITY_PARENT[parent]) return ENTITY_PARENT[parent];
@@ -192,10 +195,14 @@
       }
       if (a.x_enum && (t === 'string')) return { ...base, type: 'choice', opts: a.x_enum.map(v => ({ v, l: v })), strict: true, src: 'enum', entry: 'Pick from the list.' };
       if (a.x_enum && Array.isArray(t)) return { ...base, type: 'multi', opts: a.x_enum, entry: 'Tick all that apply.' };
-      const ent = t === 'string' && !a.x_gql && ctx.lookup ? entityFor(base.path) : null;
+      const ent = t === 'string' && !a.x_gql && ctx.lookup ? entityFor(base.path, resource) : null;
       if (ent) {
-        const L = ctx.lookup('entity', ent);
-        if (L) return { ...base, type: 'choice', src: 'ref', ref: ent, strict: false, opts: L.status === 'ok' ? L.items : [], loading: L.status === 'loading',
+        // Listed per site? Needs the site first (its ID, as a name is resolved by then).
+        const inSite = base.path.length === 1 && ENTITY_IN_SITE[resource] && ENTITY_IN_SITE[resource][name];
+        const site = inSite ? String(values[(base.k || '').replace(/[^.]+$/, 'site_id')] || '') : '';
+        if (inSite && (!/^\d+$/.test(site))) return { ...base, type: 'text', src: 'ref', ref: ent, refSite: true, opts: [], entry: site.startsWith('@link:') ? 'Filled in by the link when this runs, or leave empty and set Interface index instead.' : 'Pick the site first. This list then shows its LAN interfaces. Or leave empty and set Interface index instead.' };
+        const L = inSite ? ctx.lookup('entity', ent, 'site', site) : ctx.lookup('entity', ent);
+        if (L) return { ...base, type: 'choice', src: 'ref', ref: ent, refSite: !!inSite, strict: false, opts: L.status === 'ok' ? L.items : [], loading: L.status === 'loading', refErr: L.status === 'err',
           entry: L.status === 'err' ? 'Couldn’t load the list from Cato. Choose Other and type the ID.' : 'Pick from the list (live from Cato), or choose Other to type an ID.' };
       }
       if (t === 'string') {
@@ -270,7 +277,7 @@
       else if (f.type === 'lines' || f.type === 'multi') { v = String(v).split(/\r?\n|,/).map(s => s.trim()).filter(Boolean); if (f.elem === 'number') v = v.map(Number); if (f.type === 'multi') { const bad = v.filter(x => !f.opts.includes(x)); if (bad.length) { errs[f.k] = `Not a valid value: ${bad.join(', ')}`; continue; } } }
       else if (f.type === 'json') { try { v = JSON.parse(v); } catch (e) { errs[f.k] = 'Not valid JSON: ' + e.message; continue; } }
       else v = String(v).trim();
-      if (f.wrapRef) v = { by: /^\d+$/.test(v) || (f.opts || []).some(o => o.v === v) ? 'ID' : 'NAME', input: v };
+      if (f.wrapRef) { const m = /\(([^()]+)\)\s*$/.exec(v); if (m && (f.opts || []).some(o => o.v === m[1])) v = m[1]; v = { by: /^\d+$/.test(v) || (f.opts || []).some(o => o.v === v) ? 'ID' : 'NAME', input: v }; }
       put(p, v); mark(p);
     }
     const anySet = set.size > 0;
@@ -317,6 +324,6 @@
     return { attributes: attrs };
   }
 
-  const api = { buildFields, assemble, choicesFor, domainsFor, entryHint, humanize, portsFor, readBlock };
+  const api = { buildFields, assemble, choicesFor, domainsFor, entryHint, humanize, portsFor, readBlock, PORTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CTFC_FIELDS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

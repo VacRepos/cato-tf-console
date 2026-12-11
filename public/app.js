@@ -244,10 +244,11 @@ const isAcctArg = n => /^account(ID|Id|IDs|Ids)$/.test(n);
 function readFields(o) {
   return CTFC_FIELDS.buildFields({ E: S.enums, G: S.geo, lookup: readLookup }, o.p, CTFC_FIELDS.readBlock(o, S.inputs || { types: {}, enums: {} }, isAcctArg), S.values);
 }
-function readLookup(kind, id) {
+function readLookup(kind, id, parentType, parentId) {
   if (kind !== 'entity') return lookupFor(kind, id);
-  if (!S.lookups[id + '|*'] && S.acct && keyUsable(keyOf(S.key))) ensureLookup(id, null, '*');
-  return S.lookups[id + '|*'];
+  const pid = parentId || '*';
+  if (!S.lookups[id + '|' + pid] && S.acct && keyUsable(keyOf(S.key))) ensureLookup(id, parentId ? parentType : null, pid);
+  return S.lookups[id + '|' + pid];
 }
 // Every field of a list, including the fields inside each row of a row list.
 function allFields(list) { const out = []; for (const f of list) { out.push(f); if (f.type === 'rows') for (let i = 0; i < f.count; i++) out.push(...allFields(f.rowFields(i))); } return out; }
@@ -371,7 +372,7 @@ function catalogHTML() {
   const order = Object.keys(groups).sort((a, b) => a === 'Common' ? -1 : b === 'Common' ? 1 : a.localeCompare(b));
   if (groups.Common) groups.Common.sort((a, b) => COMMON.indexOf(a.o.p) - COMMON.indexOf(b.o.p));
   return (q ? `<p class="cat-count">${items.length} match${items.length === 1 ? '' : 'es'}</p>` : '') + order.map(g => {
-    const its = groups[g], open = q || S.openCats[g] || its.some(x => x.o.p === S.readOp);
+    const its = groups[g], open = q || (S.openCats[g] ?? its.some(x => x.o.p === S.readOp));
     return `<div class="cat-group"><button class="cat-toggle" data-act="cat-toggle" data-v="${esc(g)}" aria-expanded="${!!open}"><span>${esc(g)}</span><span class="n">${its.length}</span></button>${open ? its.map(x => `<button class="cat-item" data-act="read-op" data-id="${x.o.p}" aria-current="${S.readOp === x.o.p}" title="${esc(x.name)}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${esc(x.id)}</span></button>`).join('') : ''}</div>`;
   }).join('');
 }
@@ -395,6 +396,14 @@ function readCsvColumns(o) {
   const cols = readFields(o).map(f => ({ c: f.k, label: f.label + (f.type === 'rows' ? ' (list, as JSON)' : ''), req: !!f.req, f, group: f.req ? 'Required' : f.group || 'Options' }));
   const rank = x => x.req ? 0 : x.group === 'Options' ? 1 : 2;
   return cols.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
+}
+function readCsvExample(f) {
+    const v = S.values[f.k]; if (v !== undefined && v !== '') return v;
+    if (f.type === 'rows') { const r = CTFC_FIELDS.assemble([f], g => S.values[g.k] === undefined ? g.def : S.values[g.k]); const arr = r.vals[f.rel[0]]; return arr ? JSON.stringify(arr) : f.req ? '[]' : ''; }
+    if (f.src === 'ref') return '';
+    if (f.type === 'choice') return f.def || (f.req && f.opts[0] ? f.opts[0].v : '');
+    if (f.type === 'json') return f.req ? (f.ph || '') : '';
+    return f.def || f.ph || '';
 }
 function genReadCSV(o) {
   const fs_ = csvChosen('r:' + o.p, readCsvColumns(o)).map(x => x.f);
@@ -420,7 +429,7 @@ function csvPanelHTML(o) {
   const c = csvCheck(o), has = !c.empty, fs_ = readFields(o);
   return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
     ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Pick the columns you want, generate the CSV, fill in one row per query run, then upload it.</div>'}
-    <div class="csv-btns"><button class="btn primary" data-act="csv-gen">⬇ Generate CSV</button><label class="btn" for="csvFile">⬆ Upload CSV<input type="file" id="csvFile" accept=".csv,text/csv" data-csvfile hidden></label><span class="csv-file">${has ? esc(S.csvName || 'pasted.csv') : 'No file yet'}</span>${has ? '<button class="btn ghost sm" data-act="csv-clear">Remove</button>' : ''}</div>
+    <div class="csv-btns"><button class="btn primary" data-act="csv-gen">⬇ Generate CSV</button><button class="btn" data-act="xlsx-gen" data-kind="r" title="An Excel file with a dropdown in every column that has a fixed list, and a Help sheet">⬇ Excel with dropdowns</button><label class="btn" for="csvFile">⬆ Upload CSV or Excel<input type="file" id="csvFile" accept="${UPLOAD_ACCEPT}" data-csvfile hidden></label><span class="csv-file">${has ? esc(S.csvName || 'pasted.csv') : 'No file yet'}</span>${has ? '<button class="btn ghost sm" data-act="csv-clear">Remove</button>' : ''}</div>
     <div class="csv-cols">${fs_.length ? (() => { const cols = readCsvColumns(o); (S.csvPickCols = S.csvPickCols || {})['r:' + o.p] = cols; return csvPickerHTML('r:' + o.p, cols); })() : '<span class="csv-cols-h">Columns</span><span class="muted">No columns. Each row just repeats the query.</span>'}<span class="tagline">Your column choice is remembered for this query. Each row is one run.</span></div>
     <details><summary>Paste or edit the CSV text</summary><textarea data-csvtext rows="6" spellcheck="false" aria-label="CSV text">${esc(S.csvText)}</textarea></details>
     <div id="csvResult">${csvResultHTML(o, c)}</div></div>`;
@@ -611,7 +620,7 @@ async function ensureLookup(kind, parentType, parentId) {
       from += 1000;
       if (!(el.items || []).length || items.length >= (el.total || 0)) break;
     }
-    S.lookups[ck] = items ? { status: 'ok', items: items.map(i => ({ v: String(i.entity.id), l: `${i.entity.name} (${i.entity.id})` })).sort((a, b) => a.l.localeCompare(b.l)) } : { status: 'err', items: [] };
+    S.lookups[ck] = items ? { status: 'ok', items: items.map(i => ({ v: String(i.entity.id), n: String(i.entity.name || ''), l: `${i.entity.name} (${i.entity.id})` })).sort((a, b) => a.l.localeCompare(b.l)) } : { status: 'err', items: [] };
   } catch (e) { S.lookups[ck] = { status: 'err', items: [] }; }
   done(); render();
 }
@@ -640,7 +649,7 @@ function writeCatalogHTML() {
   const items = Object.keys(S.schema.resources).sort().map(t => ({ t, ...wInfo(t) })).filter(x => !q || (x.t + ' ' + x.name + ' ' + x.group).toLowerCase().includes(q));
   if (!items.length) return `<p class="muted">Nothing matches.</p>`;
   const groups = {}; items.forEach(x => (groups[x.group] = groups[x.group] || []).push(x));
-  return Object.keys(groups).sort().map(g => { const its = groups[g], open = q || S.openCats['w:' + g] || its.some(x => x.t === S.wType);
+  return Object.keys(groups).sort().map(g => { const its = groups[g], open = q || (S.openCats['w:' + g] ?? its.some(x => x.t === S.wType));
     return `<div class="cat-group"><button class="cat-toggle" data-act="cat-toggle" data-v="w:${esc(g)}" aria-expanded="${!!open}"><span>${esc(g)}</span><span class="n">${its.length}</span></button>${open ? its.map(x => `<button class="cat-item" data-act="write-type" data-id="${x.t}" aria-current="${S.wType === x.t}" title="${esc(x.t)}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${esc(x.t)}</span></button>`).join('') : ''}</div>`; }).join('');
 }
 function planLinesHTML(text) {
@@ -1029,7 +1038,14 @@ document.addEventListener('keydown', e => {
 document.addEventListener('dragover', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.add('over'); });
 document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('[data-dropzone]'); if (z) z.classList.remove('over'); });
 document.addEventListener('drop', e => { e.preventDefault(); const z = e.target.closest && e.target.closest('[data-dropzone]'); if (!z) return; z.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) readFile(f); });
-function readFile(f) { if (S.mode === 'write' && S.wmode === 'template' && S.trun && S.view === 'run') return readRunCsv(f); if (S.mode === 'write' && S.view === 'run' && S.wInput === 'csv') return readSingleCsv(f); const r = new FileReader(); r.onload = () => { S.csvText = String(r.result); S.csvName = f.name; S.out = null; render(); toast(`Loaded ${f.name}`); }; r.readAsText(f); }
+const UPLOAD_ACCEPT = '.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+// A CSV as text; an Excel file's Rows sheet (or first sheet) turned into CSV text.
+async function fileToText(f) {
+  if (/\.xlsx$/i.test(f.name) || /spreadsheetml/.test(f.type)) { const rows = await CTFC_XLSX.readRows(await f.arrayBuffer()); return rows.map(r => r.map(csvEsc).join(',')).join('\n') + '\n'; }
+  if (/\.xls$/i.test(f.name)) throw new Error('Old .xls files can’t be read. Save it as .xlsx or CSV and upload that.');
+  return f.text();
+}
+async function readFile(f) { if (S.mode === 'write' && S.wmode === 'template' && S.trun && S.view === 'run') return readRunCsv(f); if (S.mode === 'write' && S.view === 'run' && S.wInput === 'csv') return readSingleCsv(f); try { S.csvText = await fileToText(f); S.csvName = f.name; S.out = null; render(); toast(`Loaded ${f.name}`); } catch (e) { toast(e.message); } }
 
 /* ---------- start ---------- */
 (async function init() {
