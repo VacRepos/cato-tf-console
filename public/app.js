@@ -56,8 +56,8 @@ const keyChip = k => `<span class="kchip k-${keyType(k)}${keyUsable(k) ? '' : ' 
 const humanize = s => String(s).replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 let toastT;
 function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 4000); }
-function copyText(t) {
-  const done = () => toast('Copied to clipboard');
+function copyText(t, msg) {
+  const done = () => toast(msg || 'Copied to clipboard');
   try { navigator.clipboard.writeText(t).then(done, fb); } catch (e) { fb(); }
   function fb() { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed'); } a.remove(); }
 }
@@ -453,6 +453,8 @@ function tableHTML(rows) {
   const cols = [...new Set(rows.slice(0, 80).flatMap(r => Object.keys(r)))].slice(0, 40);
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 500).map(r => `<tr>${cols.map(c => `<td title="${esc(r[c])}">${esc(String(r[c] ?? '').slice(0, 120))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${rows.length > 500 ? `<p class="tagline">Showing 500 of ${rows.length} rows. Download CSV for all of them.</p>` : ''}`;
 }
+// Tab-separated: pastes into Excel or Google Sheets as columns. Every row and column, not just the ones on screen.
+function toTSV(rows) { if (!rows.length) return ''; const cols = [...new Set(rows.flatMap(r => Object.keys(r)))], cell = v => String(v ?? '').replace(/[\t\r\n]+/g, ' '); return [cols.join('\t'), ...rows.map(r => cols.map(c => cell(r[c])).join('\t'))].join('\n'); }
 function toCSV(rows) { if (!rows.length) return ''; const cols = [...new Set(rows.flatMap(r => Object.keys(r)))]; return [cols.join(','), ...rows.map(r => cols.map(c => csvEsc(r[c])).join(','))].join('\n'); }
 // Results / plan pane can be enlarged: 'big' = 92% of the window, 'full' = browser full screen.
 // Full screen is requested on the whole page (not the pane), so re-renders don't drop out of it.
@@ -480,7 +482,7 @@ function readOutputHTML() {
   else if (S.outTab === 'request') body = `<div class="code-wrap"><button class="btn ghost sm copy" data-act="copy-req">Copy</button><pre class="code">${esc(requestText())}</pre></div>`;
   else body = (errs.length ? `<div class="errbox">${errs.slice(0, 5).map(r => (S.out.runs.length > 1 ? `Line ${r.line}: ` : '') + (r.errors || []).map(e => e.message).join('; ')).map(esc).join('\n')}</div>` : '') + (rows.length || !errs.length ? tableHTML(rows) : '');
   const meta = S.out && !S.busy ? `${S.out.runs.length > 1 ? S.out.runs.length + ' runs · ' : ''}${rows.length} rows · ${S.out.ms} ms${errs.length ? ` · <span class="st-bad">${errs.length} failed</span>` : ''}` : '';
-  return `<div class="out-head"><div class="out-title">${outCtxHTML()}<b>Results</b><span class="out-meta">${meta}</span></div><div class="out-acts">${outMaxBtnsHTML()}${rows.length ? '<button class="btn ghost sm" data-act="dl-csv">Download CSV</button><button class="btn ghost sm" data-act="dl-json">Download JSON</button>' : ''}<button class="btn primary" data-act="run-read"${S.busy || needCsv || !keyUsable(keyOf(S.key)) ? ' disabled' : ''}>${S.input === 'csv' && c && c.ready.length ? `Run ${c.ready.length} queries` : 'Run query'}</button></div></div>
+  return `<div class="out-head"><div class="out-title">${outCtxHTML()}<b>Results</b><span class="out-meta">${meta}</span></div><div class="out-acts">${outMaxBtnsHTML()}${S.out && !S.busy ? `<button class="btn ghost sm" data-act="copy-out" title="Copy everything in this tab${S.outTab === 'table' ? ', as columns you can paste into Excel' : ''}">Copy all</button>` : ''}${rows.length ? '<button class="btn ghost sm" data-act="dl-csv">Download CSV</button><button class="btn ghost sm" data-act="dl-json">Download JSON</button>' : ''}<button class="btn primary" data-act="run-read"${S.busy || needCsv || !keyUsable(keyOf(S.key)) ? ' disabled' : ''}>${S.input === 'csv' && c && c.ready.length ? `Run ${c.ready.length} queries` : 'Run query'}</button></div></div>
   ${needCsv ? '<div class="csv-gate" role="alert"><b>CSV is required to continue.</b> Generate the CSV, fill it in and upload it.</div>' : ''}
   ${!keyUsable(keyOf(S.key)) ? '<div class="csv-gate"><b>No working key for this account.</b> Add or pick one first.</div>' : ''}
   <div class="tabs sm" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="tab" data-act="out-tab" data-v="${k}" aria-selected="${S.outTab === k}">${l}</button>`).join('')}</div><div style="height:12px"></div>${body}`;
@@ -652,7 +654,7 @@ function writeOutputHTML() {
     else if (ap) btns = S.wEdit && ap.ok ? '<button class="btn" data-act="w-edit-cancel">Back to States</button>' : S.wmode === 'template' && S.view === 'run' ? '<button class="btn" data-act="w-reset">Run the template again</button>' : '<button class="btn" data-act="w-reset">Make another change</button>';
     else btns = `<button class="btn primary" data-act="w-plan"${(S.wmode === 'template' ? runTpl() : S.wType) ? '' : ' disabled'}>${S.wEdit ? 'Run plan for this edit' : (S.wmode === 'template' ? S.trun && S.trun.input === 'csv' : S.wInput === 'csv') ? 'Run plan for every CSV row' : 'Run plan'}</button>${S.wEdit ? '<button class="btn ghost" data-act="w-edit-cancel">Cancel edit</button>' : ''}`;
   }
-  return `<div class="out-head"><div class="out-title">${outCtxHTML()}<b>Run</b><span class="out-meta">${p && !ap ? 'Plan ready · waiting for your approval' : ''}</span></div><div class="out-acts">${outMaxBtnsHTML()}</div></div>${body}<div class="btn-row">${btns}</div>${resourcesHTML()}`;
+  return `<div class="out-head"><div class="out-title">${outCtxHTML()}<b>Run</b><span class="out-meta">${p && !ap ? 'Plan ready · waiting for your approval' : ''}</span></div><div class="out-acts">${(p || ap) && !S.wbusy ? '<button class="btn ghost sm" data-act="copy-plan" title="Copy the full Terraform output">Copy all</button>' : ''}${outMaxBtnsHTML()}</div></div>${body}<div class="btn-row">${btns}</div>${resourcesHTML()}`;
 }
 function resourcesHTML() {
   const r = S.resources; if (!r || S.view !== 'run') return '';
@@ -865,6 +867,18 @@ const ACT = {
   'out-tab': el => { S.outTab = el.dataset.v; const n = $('output'); if (n) n.innerHTML = readOutputHTML(); return false; },
   'copy-json': () => { copyText(JSON.stringify(S.out.runs.length === 1 ? S.out.runs[0].data : S.out.runs, null, 2)); return false; },
   'copy-req': () => { copyText(requestText()); return false; },
+  'copy-out': () => {
+    if (!S.out) return false;
+    if (S.outTab === 'json') ACT['copy-json']();
+    else if (S.outTab === 'request') ACT['copy-req']();
+    else {
+      const rows = resultRows(), errs = S.out.runs.filter(r => r.errors).map(r => (S.out.runs.length > 1 ? `Line ${r.line}: ` : '') + r.errors.map(e => e.message).join('; '));
+      if (rows.length) copyText(toTSV(rows), `Copied ${rows.length} row${rows.length === 1 ? '' : 's'}. Paste into Excel or a sheet.`);
+      else copyText(errs.join('\n') || 'The query ran but returned no rows.');
+    }
+    return false;
+  },
+  'copy-plan': () => { const t = S.applied ? S.applied.output : S.plan ? S.plan.output : ''; if (t) copyText(t, 'Copied the Terraform output'); return false; },
   'dl-csv': () => { download(opInfo(curOp()).id.replace(/\./g, '_') + '.csv', toCSV(resultRows()), 'text/csv'); return false; },
   'dl-json': () => { download(opInfo(curOp()).id.replace(/\./g, '_') + '.json', JSON.stringify(S.out.runs.length === 1 ? S.out.runs[0].data : S.out.runs, null, 2), 'application/json'); return false; },
   'write-type': el => { if (S.plan) { toast('Apply or discard the current plan first.'); return false; } if (S.wEdit) { toast(`You're editing ${S.wEdit.address}. Press Cancel edit (next to Run plan) to leave it.`); return false; } S.wType = el.dataset.id; S.wvalues = {}; S.wother = {}; S.wLabel = ''; S.wErrs = {}; S.applied = null; S.wErr = null; S.wCsv = { text: '', name: '', check: null, open: false }; },
@@ -946,7 +960,13 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('toggle', e => { if (!e.target.dataset) return; if (e.target.dataset.more !== undefined) S.moreOpen = e.target.open; if (e.target.dataset.moreread !== undefined) S.moreRead = e.target.open; if (e.target.dataset.readsec !== undefined) S.readOpen[e.target.dataset.readsec] = e.target.open; }, true);
 document.addEventListener('change', e => { const el = e.target; if (el.dataset.csvfile !== undefined && el.files && el.files[0]) readFile(el.files[0]); });
+// Ctrl+A / Cmd+A after clicking in the results pane selects just the results, not the whole page.
+document.addEventListener('mousedown', e => { S.inOut = !!(e.target.closest && e.target.closest('.pane.out')); }, true);
 document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A') && S.inOut && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && $('modal').hidden) {
+    const pane = document.querySelector('.pane.out'), el = pane && (pane.querySelector('.tbl-wrap, pre.code, pre.log') || pane);
+    if (el) { e.preventDefault(); const r = document.createRange(); r.selectNodeContents(el); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); return; }
+  }
   if (S.picker && e.key === 'Escape') { S.picker = null; S.pickerQ = ''; render(); return; }
   if (S.picker && e.key === 'Enter' && e.target.dataset.pickq !== undefined) { e.preventDefault(); const b = document.querySelector('#pk-list .pk-name'); if (b) b.click(); return; }
   if (e.key === 'Escape') { if (S.lockPop) { S.lockPop = false; render(); } else if (!$('modal').hidden) closeModal(); else if (S.outMax) { setOutMax(null); render(); } } });

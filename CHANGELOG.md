@@ -2,6 +2,10 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.2 — 2026-12-11
+- Copy all: copies everything in the results tab. The Results table copies every row and column as columns you can paste into Excel or a sheet; Raw JSON and Request copy their text. In Write, Copy all copies the full Terraform plan or output.
+- Ctrl+A (Cmd+A on a Mac) after clicking in the results selects just the results, not the whole page.
+
 ## 0.4.1 — 2026-12-11
 - Expand the results (Read) or the plan (Write) to almost the whole window, or to full screen, to see everything at once. Esc or Close puts it back. The enlarged view still shows Read/Write and the account.
 

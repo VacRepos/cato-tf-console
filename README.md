@@ -62,7 +62,7 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
   - Sites are picked from a list loaded from Cato.
   - The account ID is always forced to the account you picked.
   - A CSV option that runs one query per row, with Generate CSV.
-  - Results as a table, raw JSON, and the exact request. Download as CSV or JSON. **Expand** shows them larger, or full screen.
+  - Results as a table, raw JSON, and the exact request. Download as CSV or JSON, or **Copy all** (pastes into Excel as columns). **Expand** shows them larger, or full screen.
 - **Write mode.**
   - Every resource in the Cato Terraform provider, with forms generated from the provider's own schema.
   - Lists of settings (e.g. firewall rule sources) use + Add / Remove. Site and host IDs are picked from a list loaded from Cato.
