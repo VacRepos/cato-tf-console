@@ -24,7 +24,7 @@ const S = {
   acct: saved.acct || null, key: saved.key || null, mode: 'read', view: 'run', selAcct: null,
   readOp: 'query.entityLookup', values: {}, input: 'manual', csvText: '', csvName: '', search: '', openCats: { Common: true },
   out: null, outTab: 'table', busy: null,
-  wType: null, wLabel: '', wvalues: {}, wother: {}, enums: null, geo: null, lookups: {}, picker: null, pickerQ: '', wsearch: '', plan: null, applied: null, wbusy: null, wErr: null, resources: null, ackUnexpected: false,
+  wType: null, wLabel: '', wvalues: {}, wother: {}, enums: null, geo: null, lookups: {}, rother: {}, readOpen: {}, picker: null, pickerQ: '', wsearch: '', plan: null, applied: null, wbusy: null, wErr: null, resources: null, ackUnexpected: false,
   lockPop: false, keyTests: {}, history: null, setupLog: null, publicIp: null
 };
 function persist() { try { localStorage.setItem('ctfc.ui', JSON.stringify({ acct: S.acct, key: S.key })); } catch (e) { } }
@@ -228,21 +228,18 @@ function opInfo(o) {
   return { id, name, group: GROUPS[parts[0]] || humanize(parts[0]), common: COMMON.includes(o.p) };
 }
 const isAcctArg = n => /^account(ID|Id|IDs|Ids)$/.test(n);
+// Read forms come from the query's GraphQL input types (catalog/inputs.json): nested inputs
+// become groups, lists of inputs become rows, enums dropdowns, site/user references pickers.
 function readFields(o) {
-  return o.a.filter(a => !isAcctArg(a.n)).map(a => {
-    const sample = (o.v || {})[a.n], label = humanize(a.n), help = a.d || '';
-    if (!a.l && a.k === 'ENUM' && a.e) return { k: a.n, label, type: 'select', opts: a.r ? a.e : ['', ...a.e], req: a.r, help };
-    if (!a.l && a.k === 'SCALAR') {
-      const ph = sample != null && typeof sample !== 'object' ? String(sample) : '';
-      if (/^(Int|Float)/.test(a.t)) return { k: a.n, label, type: 'number', req: a.r, ph, help };
-      if (/^Boolean/.test(a.t)) return { k: a.n, label, type: 'bool', req: a.r, help };
-      if (a.t === 'TimeFrame' || /timeFrame/i.test(a.n)) return { k: a.n, label, type: 'text', req: a.r, ph: 'last.P1D', list: 'tf-list', help: (help ? help + ' ' : '') + 'Format: last.PT1H, last.P1D, last.P7D, or utc.2026-11-01/{00:00:00--23:59:59}' };
-      return { k: a.n, label, type: 'text', req: a.r, ph, help };
-    }
-    const shape = JSON.stringify(sample ?? (a.l ? [] : {}), null, 2);
-    return { k: a.n, label: label + (a.l ? ' (list)' : ''), type: 'json', req: a.r, ph: shape, help: (help ? help + ' ' : '') + `Type ${a.l ? '[' + a.t + ']' : a.t}. ${a.r ? 'Required.' : 'Optional, leave empty to skip.'}` };
-  });
+  return CTFC_FIELDS.buildFields({ E: S.enums, G: S.geo, lookup: readLookup }, o.p, CTFC_FIELDS.readBlock(o, S.inputs || { types: {}, enums: {} }, isAcctArg), S.values);
 }
+function readLookup(kind, id) {
+  if (kind !== 'entity') return lookupFor(kind, id);
+  if (!S.lookups[id + '|*'] && S.acct && keyUsable(keyOf(S.key))) ensureLookup(id, null, '*');
+  return S.lookups[id + '|*'];
+}
+// Every field of a list, including the fields inside each row of a row list.
+function allFields(list) { const out = []; for (const f of list) { out.push(f); if (f.type === 'rows') for (let i = 0; i < f.count; i++) out.push(...allFields(f.rowFields(i))); } return out; }
 // Searchable pickers for country, state and time zone. Countries can be starred; starred ones
 // stay at the top. The United States starts starred and can be unstarred like any other.
 const DEFAULT_FAVS = ['US'];
@@ -295,18 +292,18 @@ function setChoice(form, k, v) {
   }
   return false;
 }
-function pickerField(pk) { const i = pk.indexOf('|'), form = formOf(pk.slice(0, i)), k = pk.slice(i + 1); return form ? { form, f: formFields(form).find(f => f.k === k) } : {}; }
+function pickerField(pk) { const i = pk.indexOf('|'), form = formOf(pk.slice(0, i)), k = pk.slice(i + 1); return form ? { form, f: allFields(formFields(form)).find(f => f.k === k) } : {}; }
 
-function fieldId(f, scope, form) { return scope === 'write' && form && form.id !== 'single' ? `f_${form.id}_${f.k}` : `f_${scope}_${f.k}`; }
+function fieldId(f, scope, form) { return form && form.id !== 'single' ? `f_${form.id}_${f.k}` : `f_${scope}_${f.k}`; }
 function fieldControl(f, v, scope, form) {
-  const id = fieldId(f, scope, form), base = `data-field="${esc(f.k)}" data-scope="${scope}"${scope === 'write' && form ? ` data-form="${esc(form.id)}"` : ''}`;
+  const id = fieldId(f, scope, form), base = `data-field="${esc(f.k)}" data-scope="${scope}"${form ? ` data-form="${esc(form.id)}"` : ''}`;
   if (scope === 'write' && f.links && f.links.length) {
     const isLink = typeof v === 'string' && v.startsWith('@link:');
     return `<select id="${id}_link" ${base} data-linksel><option value=""${isLink ? '' : ' selected'}>Enter a value</option>${f.links.map(l => `<option value="${esc(l.v)}"${l.v === v ? ' selected' : ''}>${esc(l.l)}</option>`).join('')}</select>` + (isLink ? '' : `<div class="linkval">${fieldControl({ ...f, links: null }, v, scope, form)}</div>`);
   }
-  if (f.type === 'choice' && PICKER_SRC.has(f.src) && scope === 'write') return pickerHTML(f, id, form);
+  if (f.type === 'choice' && PICKER_SRC.has(f.src) && form) return pickerHTML(f, id, form);
   if (f.type === 'choice') {
-    const other0 = scope === 'write' ? (form || formOf('single')).other[f.k] : false;
+    const other0 = form ? !!form.other[f.k] : false;
     const val = v ?? '', known = f.opts.some(o => o.v === val), other = !f.strict && (other0 || (val !== '' && !known));
     const portDef = f.src === 'port' ? f.opts.find(o => /default/.test(o.l)) : null;
     const first = portDef && !f.req ? `Not set (Cato uses ${portDef.v})` : f.src === 'timezone' && !f.country ? 'Choose… (pick the country first to shorten this list)' : f.req || f.reqInGroup ? 'Choose…' : '(not set)';
@@ -323,28 +320,35 @@ function fieldControl(f, v, scope, form) {
   if (f.type === 'select') return `<select id="${id}" ${base}>${f.opts.map(x => `<option value="${esc(x)}"${x === (v ?? f.opts[0]) ? ' selected' : ''}>${x === '' ? '(not set)' : esc(x)}</option>`).join('')}</select>`;
   if (f.type === 'bool') return `<select id="${id}" ${base}><option value=""${v === '' || v == null ? ' selected' : ''}>(not set)</option><option value="true"${v === 'true' ? ' selected' : ''}>true</option><option value="false"${v === 'false' ? ' selected' : ''}>false</option></select>`;
   if (f.type === 'json') return `<textarea id="${id}" ${base} class="json" rows="${v ? Math.min(14, String(v).split('\n').length + 1) : 4}" spellcheck="false" placeholder="${esc(f.ph || '')}">${esc(v ?? '')}</textarea>`;
-  if (f.type === 'lines') return `<textarea id="${id}" ${base} rows="3" spellcheck="false" placeholder="One value per line">${esc(v ?? '')}</textarea>`;
+  if (f.type === 'lines') return `<textarea id="${id}" ${base} rows="3" spellcheck="false" placeholder="${f.map ? 'One key=value per line' : 'One value per line'}">${esc(v ?? '')}</textarea>`;
+  if (f.type === 'multi') {
+    const on = new Set(String(v ?? '').split(/\r?\n|,/).map(x => x.trim()).filter(Boolean)), mk = `${form ? form.id : scope}|${f.k}`;
+    return `<div class="multi" id="${id}" role="group">${f.opts.map((o, i) => `<label class="mchk"><input type="checkbox" data-multi="${esc(mk)}" value="${esc(o)}"${on.has(o) ? ' checked' : ''}> ${esc(o)}</label>`).join('')}</div>`;
+  }
   return `<input id="${id}" ${base} type="${f.type === 'number' ? 'number' : 'text'}" value="${esc(v ?? '')}" placeholder="${esc(f.ph || '')}" autocomplete="off" spellcheck="false"${f.list ? ` list="${f.list}"` : ''}${f.mono ? ' class="mono"' : ''}>`;
 }
+function rowsHTML(f, scope, err, form) {
+  const errs = (form && form.errs) || {}, fid = form ? form.id : scope, cards = [];
+  for (let i = 0; i < f.count; i++) cards.push(`<div class="rowcard"><div class="rowcard-h"><b>${esc(f.item)} ${i + 1}</b><button type="button" class="btn ghost sm" data-act="row-del" data-form="${esc(fid)}" data-k="${esc(f.k)}" data-i="${i}">Remove</button></div><div class="form-grid">${groupedFieldsHTML(f.rowFields(i), errs, form, scope)}</div></div>`);
+  const desc = f.help ? String(f.help).replace(/\s+/g, ' ').slice(0, 260) : '';
+  const reqTag = f.req ? '<span class="req">Required</span>' : f.reqInGroup && f.group ? '<span class="req soft">Required with this group</span>' : '';
+  return `<div class="field wide rows${err ? ' has-err' : ''}"><label>${esc(f.label)}${reqTag}</label>${err ? `<div class="err">${esc(err)}</div>` : desc ? `<div class="hint">${esc(desc)}</div>` : ''}
+    ${cards.join('')}<button type="button" class="btn sm row-add" data-act="row-add" data-form="${esc(fid)}" data-k="${esc(f.k)}">+ Add ${esc(f.item.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()))}</button></div>`;
+}
 function fieldHTML(f, v, scope, err, form) {
-  const wide = f.type === 'json' || f.type === 'lines' || f.wide ? ' wide' : '';
+  if (f.type === 'rows') return rowsHTML(f, scope, err, form);
+  const wide = f.type === 'json' || f.type === 'lines' || f.type === 'multi' || f.wide ? ' wide' : '';
   const desc = f.help ? String(f.help).replace(/\s+/g, ' ').slice(0, 260) : '';
   const help = f.entry ? f.entry + (desc && !/^(site |network range |)?(name|description|id)$/i.test(desc) ? ' ' + desc : '') : desc;
   const reqTag = (f.pre ? '<span class="pre-tag" title="Prefilled by the template. You can still change it.">Prefilled</span>' : '') + (f.req ? '<span class="req">Required</span>' : f.reqInGroup && f.group ? '<span class="req soft">Required with this group</span>' : '');
   return `<div class="field${wide}${err ? ' has-err' : ''}${f.pre ? ' is-pre' : ''}"><label for="${esc(fieldId(f, scope, form))}${f.links && f.links.length ? '_link' : ''}">${esc(f.label)}${f.unit ? ` <span class="unit">(${esc(f.unit)})</span>` : ''}${reqTag}</label>${fieldControl(f, v, scope, form)}${err ? `<div class="err">${esc(err)}</div>` : help ? `<div class="hint">${esc(help)}</div>` : ''}</div>`;
 }
 function readVars(o, get) {
-  const out = {}, errs = {};
-  for (const f of readFields(o)) {
-    let v = get(f.k);
-    if (v === undefined || v === null || v === '') { if (f.req) errs[f.k] = 'Required'; continue; }
-    if (f.type === 'number') { const n = Number(v); if (Number.isNaN(n)) { errs[f.k] = 'Must be a number'; continue; } v = n; }
-    else if (f.type === 'bool') v = String(v) === 'true';
-    else if (f.type === 'json') { try { v = JSON.parse(v); } catch (e) { errs[f.k] = 'Not valid JSON: ' + e.message; continue; } }
-    else if (f.type === 'select' && f.opts && !f.opts.includes(v)) { errs[f.k] = `Use one of: ${f.opts.filter(Boolean).slice(0, 8).join(', ')}`; continue; }
-    out[f.k] = v;
-  }
-  return { vars: out, errs };
+  const fl = readFields(o);
+  const { vals, errs } = CTFC_FIELDS.assemble(fl, f => { const v = get(f.k); return v === undefined ? f.def : v; });
+  // A value typed into a CSV for a dropdown must be one of its options.
+  for (const f of allFields(fl)) { const v = get(f.k); if (f.type === 'choice' && f.strict && v && f.opts.length && !f.opts.some(x => x.v === v)) errs[f.k] = `Use one of: ${f.opts.slice(0, 8).map(x => x.v).join(', ')}${f.opts.length > 8 ? '…' : ''}`; }
+  return { vars: vals, errs };
 }
 const curOp = () => S.catalog && S.catalog.ops.find(o => o.p === S.readOp);
 function catalogHTML() {
@@ -377,7 +381,13 @@ function parseCSV(t) {
 const csvEsc = v => { v = String(v ?? ''); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 function genReadCSV(o) {
   const fs_ = readFields(o);
-  const ex = f => { const v = S.values[f.k]; if (v !== undefined && v !== '') return v; if (f.type === 'select') return f.opts.filter(Boolean)[0] || ''; if (f.type === 'json') return f.req ? JSON.stringify(JSON.parse(f.ph || '{}')) : ''; return f.ph || ''; };
+  const ex = f => {
+    const v = S.values[f.k]; if (v !== undefined && v !== '') return v;
+    if (f.type === 'rows') { const r = CTFC_FIELDS.assemble([f], g => S.values[g.k] === undefined ? g.def : S.values[g.k]); const arr = r.vals[f.rel[0]]; return arr ? JSON.stringify(arr) : f.req ? '[]' : ''; }
+    if (f.type === 'choice') return f.def || (f.req && f.opts[0] ? f.opts[0].v : '');
+    if (f.type === 'json') return f.req ? (f.ph || '') : '';
+    return f.def || f.ph || '';
+  };
   return [fs_.map(f => f.k).join(','), fs_.map(f => csvEsc(ex(f))).join(','), fs_.map(f => csvEsc(ex(f))).join(',')].join('\n');
 }
 function csvCheck(o) {
@@ -393,7 +403,7 @@ function csvPanelHTML(o) {
   return `<div class="csvbox ${has ? 'has' : 'need'}" id="csvbox" data-dropzone>
     ${has ? '' : '<div class="csv-need" role="alert"><b>CSV required to continue.</b> Generate the CSV, fill in one row per query run, then upload it.</div>'}
     <div class="csv-btns"><button class="btn primary" data-act="csv-gen">⬇ Generate CSV</button><label class="btn" for="csvFile">⬆ Upload CSV<input type="file" id="csvFile" accept=".csv,text/csv" data-csvfile hidden></label><span class="csv-file">${has ? esc(S.csvName || 'pasted.csv') : 'No file yet'}</span>${has ? '<button class="btn ghost sm" data-act="csv-clear">Remove</button>' : ''}</div>
-    <div class="csv-cols"><span class="csv-cols-h">Columns <span class="muted">(${fs_.length}, <b>bold</b> = required)</span></span><div class="cols">${fs_.map(f => `<code class="${f.req ? 'rq' : ''}">${esc(f.k)}</code>`).join('') || '<span class="muted">No columns. Each row just repeats the query.</span>'}</div></div>
+    <div class="csv-cols"><span class="csv-cols-h">Columns <span class="muted">(${fs_.length}, <b>bold</b> = required)</span></span><div class="cols">${fs_.map(f => `<code class="${f.req ? 'rq' : ''}"${f.type === 'rows' ? ' title="A list: enter it as JSON, e.g. [{&quot;id&quot;:&quot;123&quot;}]"' : ''}>${esc(f.k)}${f.type === 'rows' ? ' (list)' : ''}</code>`).join('') || '<span class="muted">No columns. Each row just repeats the query.</span>'}</div></div>
     <details><summary>Paste or edit the CSV text</summary><textarea data-csvtext rows="6" spellcheck="false" aria-label="CSV text">${esc(S.csvText)}</textarea></details>
     <div id="csvResult">${csvResultHTML(o, c)}</div></div>`;
 }
@@ -480,12 +490,22 @@ function readViewHTML() {
     <section class="pane out" aria-label="Results"><div id="output">${readOutputHTML()}</div></section></div>`;
 }
 function readFormHTML(o, errs) {
-  const fs_ = readFields(o);
+  const fs_ = readFields(o), form = formOf('read');
   if (!fs_.length) return '<p class="muted no-opts">No options needed. This runs as-is.</p>';
-  const main = fs_.filter(f => f.req || f.type !== 'json'), adv = fs_.filter(f => !f.req && f.type === 'json');
-  main.sort((a, b) => (b.req - a.req));
-  const advOpen = S.moreRead || adv.some(f => S.values[f.k] || errs[f.k]);
-  return `<div class="form-grid">${main.map(f => fieldHTML(f, S.values[f.k], 'read', errs[f.k])).join('')}</div>${adv.length ? `<details class="more"${advOpen ? ' open' : ''} data-moreread><summary>More options: filters, sorting and nested inputs (${adv.length})</summary><div class="form-grid">${adv.map(f => fieldHTML(f, S.values[f.k], 'read', errs[f.k])).join('')}</div></details>` : ''}`;
+  // Required fields first; the optional ones in one collapsible section per part of the input
+  // (Filter, Sort, Paging…), each opened when something in it is filled or wrong.
+  const main = fs_.filter(f => f.req), secs = new Map();
+  for (const f of fs_.filter(f => !f.req)) {
+    const sk = f.path.length > 2 || (f.path.length === 2 && f.type === 'rows') ? f.path.slice(0, 2).join('.') : f.path.length === 2 ? f.path[0] + '.' : '';
+    if (!secs.has(sk)) secs.set(sk, []); secs.get(sk).push(f);
+  }
+  const used = (list) => allFields(list).some(f => (S.values[f.k] !== undefined && S.values[f.k] !== '') || errs[f.k] || (f.type === 'rows' && f.count));
+  const secLabel = (sk, list) => sk === '' ? 'More options' : sk.endsWith('.') ? `Other ${humanize(sk.slice(0, -1)).toLowerCase()} options` : humanize(sk.split('.')[1]);
+  const strip = sk => sk === '' ? 0 : sk.endsWith('.') ? 1 : 2;
+  const top = secs.get('') || []; secs.delete('');
+  const mainH = main.length || top.length ? `<div class="form-grid">${groupedFieldsHTML(main, errs, form, 'read', 1)}${top.length ? groupedFieldsHTML(top, errs, form, 'read', 1) : ''}</div>` : '';
+  const secH = [...secs].map(([sk, list]) => { const open = S.readOpen[o.p + '|' + sk] ?? used(list); return `<details class="more readsec"${open ? ' open' : ''} data-readsec="${esc(o.p + '|' + sk)}"><summary>${esc(secLabel(sk, list))} <span class="muted">(optional)</span></summary><div class="form-grid">${groupedFieldsHTML(list, errs, form, 'read', strip(sk))}</div></details>`; }).join('');
+  return mainH + secH;
 }
 async function runRead() {
   const o = curOp(), info = opInfo(o);
@@ -510,22 +530,24 @@ const WGROUP = { if: 'Internet firewall', wf: 'WAN firewall', wnw: 'WAN network'
 const wInfo = t => { const parts = t.replace(/^cato_/, '').split('_'); return { name: humanize(parts.join(' ')), group: WGROUP[parts[0]] || humanize(parts[0]) }; };
 function writeFields(type, values) {
   const r = S.schema && S.schema.resources[type]; if (!r) return [];
-  return CTFC_FIELDS.buildFields({ E: S.enums, G: S.geo, lookup: lookupFor }, type, r.block, values || S.wvalues);
+  return CTFC_FIELDS.buildFields({ E: S.enums, G: S.geo, lookup: readLookup }, type, r.block, values || S.wvalues);
 }
 // A form is one resource's values being edited: the single write form, a template item
 // (prefill), or a template item in a run. Templates add forms through EXTRA_FORMS.
 const EXTRA_FORMS = [];
 function formOf(id) {
   if (!id || id === 'single') return { id: 'single', type: S.wType, values: S.wvalues, other: S.wother, errs: S.wErrs || {} };
+  if (id === 'read') return { id: 'read', read: true, values: S.values, other: S.rother, errs: S.readErrs || (S.readErrs = {}) };
   for (const fn of EXTRA_FORMS) { const f = fn(id); if (f) return f; }
   return null;
 }
 // Fields of a form, plus "use the resource from this template" choices for *_id fields.
 function formFields(form) {
+  if (form.read) return readFields(curOp());
   const fl = writeFields(form.type, form.values);
   if (form.linkItems) for (const f of fl) {
     const m = /^(.*)_id$/.exec(f.path[f.path.length - 1]);
-    if (!m || f.type === 'json' || f.type === 'lines') continue;
+    if (!m || f.type === 'json' || f.type === 'lines' || f.type === 'rows' || f.type === 'multi') continue;
     const re = new RegExp(`^cato_(?:[a-z0-9]+_)*${m[1]}$`);
     const c = form.linkItems.filter(i => i.label !== form.self && re.test(i.type));
     if (c.length) f.links = c.map(i => ({ v: '@link:' + i.label, l: `Use “${i.label}” (${wInfo(i.type).name}) from this template` }));
@@ -550,7 +572,7 @@ async function ensureLookup(kind, parentType, parentId) {
     let items = [], from = 0;
     for (let page = 0; page < 20; page++) {
       const variables = { type: kind, limit: 1000, from };
-      if (!all) variables.entityInput = { type: parentType, id: parentId };
+      if (!all && parentType) variables.entityInput = { type: parentType, id: parentId };
       const r = await api('POST', '/api/read', { acct: S.acct, key: S.key, op: 'query.entityLookup', quiet: true, variables });
       const el = r.ok && r.data && r.data.entityLookup; if (!el) { items = null; break; }
       items.push(...(el.items || []));
@@ -571,11 +593,12 @@ function writeValues(type) {
   return { vals, errs };
 }
 // Fields with a heading each time the group (nested object) changes.
-function groupedFieldsHTML(list, errs, form) {
+function groupedFieldsHTML(list, errs, form, scope, strip) {
   let prev = null, h = '';
   for (const f of list) {
-    if (f.group !== prev) { if (f.group) h += `<div class="fgroup">${esc(f.group)}</div>`; prev = f.group; }
-    h += fieldHTML(f, wVal(f, form), 'write', errs[f.k], form);
+    const g = strip ? String(f.group || '').split(' › ').slice(strip).join(' › ') : f.group;
+    if (g !== prev) { if (g) h += `<div class="fgroup">${esc(g)}</div>`; prev = g; }
+    h += fieldHTML(f, wVal(f, form), scope || 'write', errs[f.k], form);
   }
   return h;
 }
@@ -741,7 +764,18 @@ function render() {
 /* ---------- actions ---------- */
 async function guard(fn) { try { await fn(); } catch (e) { toast(e.message); } }
 const TF_DEFAULT = '1.6.6';
+// Lists of objects ("rows"): each row's fields are keyed  <list>[i].<field>; the count is <list>#n.
+function shiftRows(obj, k, i, n) {
+  if (!obj) return;
+  for (const key of Object.keys(obj)) if (key.startsWith(`${k}[${i}].`) || key.startsWith(`${k}[${i}]#`)) delete obj[key];
+  for (let j = i + 1; j < n; j++) for (const key of Object.keys(obj)) {
+    const pre = `${k}[${j}]`; if (!key.startsWith(pre + '.') && !key.startsWith(pre + '#')) continue;
+    obj[`${k}[${j - 1}]` + key.slice(pre.length)] = obj[key]; delete obj[key];
+  }
+}
 const ACT = {
+  'row-add': el => { const form = formOf(el.dataset.form), k = el.dataset.k; if (!form) return false; const f = allFields(formFields(form)).find(x => x.k === k); form.values[k + '#n'] = String((f ? f.count : 0) + 1); if (form.errs) delete form.errs[k]; if (form.onChange) form.onChange(k); },
+  'row-del': el => { const form = formOf(el.dataset.form), k = el.dataset.k, i = Number(el.dataset.i); if (!form) return false; const f = allFields(formFields(form)).find(x => x.k === k), n = f ? f.count : 0; shiftRows(form.values, k, i, n); shiftRows(form.other, k, i, n); if (form.errs) for (const e of Object.keys(form.errs)) if (e.startsWith(k + '[')) delete form.errs[e]; form.values[k + '#n'] = String(Math.max(0, n - 1)); if (form.onChange) form.onChange(k); },
   'pick-open': el => { const k = el.dataset.k; S.picker = S.picker === k ? null : k; S.pickerQ = ''; render(); const q = document.querySelector('.pk-q'); if (q) q.focus(); const on = document.querySelector('#pk-list .pk-row.on'); if (on) on.scrollIntoView({ block: 'nearest' }); return false; },
   'pick-set': el => { const form = formOf(el.dataset.form), k = el.dataset.k; if (!form) return false; setChoice(form, k, el.dataset.v); S.picker = null; S.pickerQ = ''; render(); const b = document.getElementById(form.id === 'single' ? 'f_write_' + k : `f_${form.id}_${k}`); if (b) b.focus(); return false; },
   'pick-fav': async el => {
@@ -800,7 +834,7 @@ const ACT = {
   'm-del-key': async el => { await api('DELETE', '/api/keys/' + el.dataset.id); closeModal(); await refreshState(); toast('Key removed'); },
   'test-key': async el => { await testKey(el.dataset.id); return false; },
   'cat-toggle': el => { const k = el.dataset.v; S.openCats[k] = el.getAttribute('aria-expanded') !== 'true'; if (k.startsWith('w:')) { const n = $('wcatalog'); if (n) n.innerHTML = writeCatalogHTML(); } else { const n = $('catalog'); if (n) n.innerHTML = catalogHTML(); } return false; },
-  'read-op': el => { S.readOp = el.dataset.id; S.values = {}; S.readErrs = {}; S.out = null; S.csvText = ''; S.csvName = ''; },
+  'read-op': el => { S.readOp = el.dataset.id; S.values = {}; S.rother = {}; S.readErrs = {}; S.out = null; S.csvText = ''; S.csvName = ''; },
   input: el => { if (S.input === el.dataset.v) return false; S.input = el.dataset.v; S.out = null; if (S.input === 'csv') toast('CSV is required to continue. Generate the CSV, fill it in and upload it.'); },
   'csv-gen': () => { const o = curOp(); download(opInfo(o).id.replace(/\./g, '_') + '_template.csv', genReadCSV(o), 'text/csv'); toast('Downloaded the CSV template. Fill in one row per run, then upload it.'); return false; },
   'csv-clear': () => { S.csvText = ''; S.csvName = ''; S.out = null; },
@@ -868,8 +902,9 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.dataset.pickq !== undefined) { S.pickerQ = el.value; const { f, form } = pickerField(el.dataset.pickq), l = $('pk-list'); if (f && l) l.innerHTML = pickerListHTML(f, S.pickerQ, form); return; }
-  if (el.dataset.field && el.dataset.scope === 'read') { S.values[el.dataset.field] = el.value; if (S.readErrs) delete S.readErrs[el.dataset.field]; if (S.out) { /* keep results */ } }
-  else if (el.dataset.field && el.dataset.scope === 'write') {
+  if (el.dataset.multi !== undefined) { const i = el.dataset.multi.indexOf('|'), form = formOf(el.dataset.multi.slice(0, i)), k = el.dataset.multi.slice(i + 1); if (!form) return; form.values[k] = [...document.querySelectorAll('input[data-multi]')].filter(x => x.dataset.multi === el.dataset.multi && x.checked).map(x => x.value).join('\n'); if (form.errs) delete form.errs[k]; if (form.onChange) form.onChange(k); return; }
+  if (el.dataset.field && el.dataset.scope === 'read' && !el.dataset.form) { S.values[el.dataset.field] = el.value; if (S.readErrs) delete S.readErrs[el.dataset.field]; if (S.out) { /* keep results */ } }
+  else if (el.dataset.field && el.dataset.form) {
     const k = el.dataset.field, form = formOf(el.dataset.form); if (!form) return;
     if (el.dataset.linksel !== undefined) { form.values[k] = el.value; if (form.onChange) form.onChange(k); render(); return; }
     if (el.dataset.choice !== undefined) {
@@ -886,7 +921,7 @@ document.addEventListener('input', e => {
   else if (el.dataset.ack !== undefined) { S.ackUnexpected = el.checked; $('woutput').innerHTML = writeOutputHTML(); }
   else if (el.id === 'confirmName') { const b = $('applyBtn'); if (b) b.disabled = el.value.trim() !== acct(S.acct).name; }
 });
-document.addEventListener('toggle', e => { if (!e.target.dataset) return; if (e.target.dataset.more !== undefined) S.moreOpen = e.target.open; if (e.target.dataset.moreread !== undefined) S.moreRead = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (!e.target.dataset) return; if (e.target.dataset.more !== undefined) S.moreOpen = e.target.open; if (e.target.dataset.moreread !== undefined) S.moreRead = e.target.open; if (e.target.dataset.readsec !== undefined) S.readOpen[e.target.dataset.readsec] = e.target.open; }, true);
 document.addEventListener('change', e => { const el = e.target; if (el.dataset.csvfile !== undefined && el.files && el.files[0]) readFile(el.files[0]); });
 document.addEventListener('keydown', e => {
   if (S.picker && e.key === 'Escape') { S.picker = null; S.pickerQ = ''; render(); return; }
@@ -904,8 +939,8 @@ function readFile(f) { if (S.mode === 'write' && S.wmode === 'template' && S.tru
     await refreshState();
     render();
     const getJSON = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
-    const [cat, enums, geo] = await Promise.all([fetch('/catalog/read.json').then(r => r.json()), getJSON('/catalog/enums.json'), getJSON('/catalog/geo.json'), loadSchema()]);
-    S.catalog = cat; S.enums = enums; S.geo = geo;
+    const [cat, enums, geo, inputs] = await Promise.all([fetch('/catalog/read.json').then(r => r.json()), getJSON('/catalog/enums.json'), getJSON('/catalog/geo.json'), getJSON('/catalog/inputs.json'), loadSchema()]);
+    S.catalog = cat; S.enums = enums; S.geo = geo; S.inputs = inputs;
     if (!accounts().length) S.view = 'run';
     render();
   } catch (e) { $('main').innerHTML = `<div class="page"><div class="callout bad"><b>Could not start.</b><p>${esc(e.message)}</p></div></div>`; }

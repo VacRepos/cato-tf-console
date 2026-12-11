@@ -2,6 +2,15 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.0 — 2026-12-11
+- No more JSON boxes. Every option of every Read query and every Write resource is now a form box.
+- Read: options that are groups (filters, sorting, paging) get their own boxes and dropdowns, in sections you open when you need them.
+- Read: "which site" options are a list loaded from Cato. Pick a site, or type its ID or name.
+- Write: lists (e.g. the sources and destinations of a firewall rule) use + Add and Remove, one card per entry.
+- Write: site and host ID boxes are a list loaded from Cato.
+- Values that come from a fixed list but allow several (e.g. device categories) are tick boxes.
+- Editing an existing resource fills the lists in too.
+
 ## 0.3.0 — 2026-12-11
 - Groundwork for optional Windows and macOS installers (in `packaging/`, not published yet). Install from the ZIP or with Git as before.
 - Download Terraform from inside the app (Setup, or the Write page), checked against HashiCorp's checksum. No PowerShell or terminal needed.

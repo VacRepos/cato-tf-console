@@ -57,11 +57,12 @@
   }
 
   // Returns { opts: [{v, l}], strict, src } or null for a string field.
-  function choicesFor(ctx, resource, path, attr, values, sib) {
+  function choicesFor(ctx, resource, path, attr, values, sib, key) {
+    const sibKey = n => (key || path.join('.')).replace(/[^.]+$/, n);
     const { E, G } = ctx, name = path[path.length - 1], desc = attr.description || '';
     if (G && /(^|_)country_code$/.test(name)) return { opts: G.countries.map(([c, n]) => ({ v: c, l: `${n} (${c})` })), strict: true, src: 'country' };
     const hasCountry = sib && sib.includes('country_code');
-    const country = hasCountry ? values[[...path.slice(0, -1), 'country_code'].join('.')] : '';
+    const country = hasCountry ? values[sibKey('country_code')] : '';
     if (G && (name === 'timezone' || /_timezone$/.test(name))) {
       if (hasCountry && !country) return { opts: [], strict: true, src: 'timezone', needCountry: true };
       const zs = country && G.zones[country] ? G.zones[country] : Object.values(G.zones).flat().sort();
@@ -117,42 +118,89 @@
     return { ph: '', entry: 'Enter a value.' };
   }
 
+  // ID boxes that can be a live list from Cato (entityLookup), by field or parent name.
+  const ENTITY_PARENT = { site: 'site', host: 'host', users: 'vpnUser', user: 'vpnUser', vpn_user: 'vpnUser', network_interface: 'networkInterface', site_network_subnet: 'siteRange', admin: 'admin', dhcp_relay_group: 'dhcpRelayGroup' };
+  function entityFor(path) {
+    const n = path[path.length - 1], parent = path[path.length - 2];
+    if (n === 'site_id') return 'site';
+    if (n === 'host_id') return 'host';
+    if (n === 'id' && parent && ENTITY_PARENT[parent]) return ENTITY_PARENT[parent];
+    return null;
+  }
   const isComputedOnly = a => a.computed && !a.optional && !a.required;
   const SKIP_TOP = new Set(['id']);
+  const MAX_DEPTH = 6;
+  const isObjList = t => Array.isArray(t) && (t[0] === 'list' || t[0] === 'set') && Array.isArray(t[1]) && t[1][0] === 'object';
+  const objAttrs = t => Object.fromEntries(Object.entries(t[1][1]).map(([n, ty]) => [n, { type: ty, optional: true }]));
+  const singular = l => l.replace(/ \(list\)$/, '').replace(/ies$/, 'y').replace(/([^s])s$/, '$1');
 
-  // Flat list of fields in schema order. Single nested objects become groups of fields;
-  // lists/sets/maps of objects stay as one JSON box.
-  function buildFields(ctx, resource, block, values) {
-    const out = [];
-    function walkAttrs(attrs, blocks, path, groupLabel, ancestorsReq) {
+  // Flat list of fields in schema order. Single nested objects become groups of fields; lists of
+  // objects become "rows" fields (one sub-form per row, + Add / Remove). Field keys are flat
+  // strings ("native_range.local_ip", "source.host[0].id"); `rel` is the path inside the
+  // field's own object, used to rebuild the nested value.
+  function buildFields(ctx, resource, block, values, opt) {
+    const o = opt || {}, out = [], kpre = o.kpre ? o.kpre + '.' : '', baseP = o.base || [], depth = o.depth || 0;
+    function walkAttrs(attrs, blocks, rel, groupLabel, ancestorsReq) {
       // A group's own fields first, then its sub-groups, so each heading appears once.
       const ent = Object.entries(attrs || {}), isSub = a => a.nested_type && a.nested_type.nesting_mode === 'single';
       for (const [k, a] of [...ent.filter(([, a]) => !isSub(a)), ...ent.filter(([, a]) => isSub(a))]) {
-        if ((path.length === 0 && SKIP_TOP.has(k)) || isComputedOnly(a) || (a.deprecated && !a.required)) continue;
-        const p = [...path, k], key = p.join('.'), req = !!a.required, label = humanize(k);
-        const base = { k: key, path: p, label, group: groupLabel, req: req && ancestorsReq, reqInGroup: req, anc: ancestorsReq, help: a.description || '' };
+        if ((rel.length === 0 && depth === 0 && SKIP_TOP.has(k) && !o.keepId) || isComputedOnly(a) || (a.deprecated && !a.required)) continue;
+        const r = [...rel, k], key = kpre + r.join('.'), req = !!a.required, label = a.x_label || humanize(k);
+        const base = { k: key, rel: r, path: [...baseP, ...r], label, group: groupLabel, req: req && ancestorsReq, reqInGroup: req, anc: ancestorsReq, help: a.description || '' };
+        // A default is shown prefilled only on top-level required fields; elsewhere it's filled in
+        // when the rest of its group (or row) is filled, so an untouched group stays empty.
+        if (a.x_def !== undefined) { base.fill = String(a.x_def); if (depth === 0 && req && ancestorsReq) base.def = String(a.x_def); }
         if (a.nested_type) {
-          if (a.nested_type.nesting_mode === 'single') {
-            walkAttrs(a.nested_type.attributes, null, p, groupLabel ? groupLabel + ' › ' + label : label, req && ancestorsReq);
-          } else out.push({ ...base, type: 'json', ph: JSON.stringify(skeleton(a.nested_type.attributes, a.nested_type.nesting_mode), null, 2), def: req && ancestorsReq ? JSON.stringify(skeleton(a.nested_type.attributes, a.nested_type.nesting_mode, true), null, 2) : '', help: base.help + ' Enter as JSON.' });
+          const m = a.nested_type.nesting_mode;
+          if (m === 'single') walkAttrs(a.nested_type.attributes, a.nested_type.block_types, r, groupLabel ? groupLabel + ' › ' + label : label, req && ancestorsReq);
+          else out.push(rows(base, { attributes: a.nested_type.attributes, block_types: a.nested_type.block_types }, a.min_items, m === 'map'));
           continue;
         }
+        if (isObjList(a.type)) { out.push(rows(base, { attributes: objAttrs(a.type) }, 0)); continue; }
         const lf = leaf(base, a, Object.keys(attrs || {}));
         // Provider quirk (cato 0.0.98): an unset description comes back as "" after apply, which
         // Terraform reports as "inconsistent result". Sending "" avoids it.
-        if (path.length === 0 && k === 'description' && a.type === 'string' && a.optional && !a.computed) lf.emptyDefault = '';
+        if (rel.length === 0 && depth === 0 && k === 'description' && a.type === 'string' && a.optional && !a.computed && !a.x_gql) lf.emptyDefault = '';
         out.push(lf);
       }
       for (const [k, b] of Object.entries(blocks || {})) {
-        const p = [...path, k], label = humanize(k), req = b.min_items > 0;
-        if (b.nesting_mode === 'single') walkAttrs(b.block.attributes, b.block.block_types, p, groupLabel ? groupLabel + ' › ' + label : label, req && ancestorsReq);
-        else out.push({ k: p.join('.'), path: p, label: label + ' (list)', group: groupLabel, req: req && ancestorsReq, reqInGroup: req, type: 'json', ph: JSON.stringify(skeleton(b.block.attributes, 'list'), null, 2), def: '', help: (b.block.description || '') + ' Enter as JSON.' });
+        const r = [...rel, k], label = humanize(k), req = b.min_items > 0;
+        if (b.nesting_mode === 'single') walkAttrs(b.block.attributes, b.block.block_types, r, groupLabel ? groupLabel + ' › ' + label : label, req && ancestorsReq);
+        else out.push(rows({ k: kpre + r.join('.'), rel: r, path: [...baseP, ...r], label, group: groupLabel, req: req && ancestorsReq, reqInGroup: req, anc: ancestorsReq, help: b.block.description || '' }, b.block, b.min_items, b.nesting_mode === 'map'));
       }
     }
+    // A list of objects: each row is its own small form, built on demand.
+    // A map of objects is the same, with a Key box first in each row.
+    function rows(base, elem, min, isMap) {
+      if (depth >= MAX_DEPTH) return { ...base, type: 'json', ph: isMap ? '{}' : '[]', help: base.help + ' Enter as JSON.' };
+      const stored = values[base.k + '#n'], count = stored !== undefined && stored !== '' ? Number(stored) || 0 : (base.req ? Math.max(1, min || 0) : 0);
+      const f = { ...base, type: 'rows', count, item: singular(base.label), elem, map: !!isMap };
+      f.rowFields = i => {
+        const kp = `${base.k}[${i}]`, fl = buildFields(ctx, resource, elem, values, { kpre: kp, base: base.path, depth: depth + 1, keepId: true });
+        return isMap ? [{ k: kp + '._key', rel: ['_key'], path: [...base.path, '_key'], label: 'Key', group: '', req: true, reqInGroup: true, anc: true, type: 'text', mono: true, ph: '', entry: 'The name this entry is filed under. Each row needs a different key.', help: '' }, ...fl] : fl;
+      };
+      return f;
+    }
     function leaf(base, a, sib) {
-      const t = a.type;
+      const t = a.type, name = base.path[base.path.length - 1];
+      if (a.x_json) return { ...base, type: 'json', ph: a.x_ph || '', help: (base.help ? base.help + ' ' : '') + 'Enter as JSON.' };
+      if (a.x_ref) {
+        const L = ctx.lookup ? ctx.lookup('entity', a.x_ref) : null;
+        const opts = L && L.status === 'ok' ? L.items : [];
+        return { ...base, type: 'choice', src: 'ref', ref: a.x_ref, strict: false, opts, loading: !!(L && L.status === 'loading'), wrapRef: true,
+          entry: L && L.status === 'err' ? `Couldn't load the list from Cato. Type the ${humanize(a.x_ref).toLowerCase()}'s ID or exact name.` : 'Pick from the list (live from Cato), or choose Other to type an ID or exact name.' };
+      }
+      if (a.x_enum && (t === 'string')) return { ...base, type: 'choice', opts: a.x_enum.map(v => ({ v, l: v })), strict: true, src: 'enum', entry: 'Pick from the list.' };
+      if (a.x_enum && Array.isArray(t)) return { ...base, type: 'multi', opts: a.x_enum, entry: 'Tick all that apply.' };
+      const ent = t === 'string' && !a.x_gql && ctx.lookup ? entityFor(base.path) : null;
+      if (ent) {
+        const L = ctx.lookup('entity', ent);
+        if (L) return { ...base, type: 'choice', src: 'ref', ref: ent, strict: false, opts: L.status === 'ok' ? L.items : [], loading: L.status === 'loading',
+          entry: L.status === 'err' ? 'Couldn’t load the list from Cato. Choose Other and type the ID.' : 'Pick from the list (live from Cato), or choose Other to type an ID.' };
+      }
       if (t === 'string') {
-        let ch = choicesFor(ctx, resource, base.path, a, values, sib), note = '';
+        if (a.x_list) return { ...base, type: 'text', list: a.x_list, ph: a.x_ph || '', entry: a.x_entry || 'Enter a value.' };
+        let ch = a.x_gql ? null : choicesFor(ctx, resource, base.path, a, values, sib, base.k), note = '';
         if (ch && ch.none) { note = ch.none; ch = null; }
         if (note) return { ...base, type: 'text', entry: note, ph: '' };
         if (ch) {
@@ -162,14 +210,15 @@
           const entry = ch.needFirst ? `Pick ${ch.needFirst} first. This list then shows only the options that fit it.` : ch.src === 'port' && ch.conn ? `Showing the ports on the ${ch.conn.replace(/^SOCKET_/, '')}. Choose Other for a port not listed.` : ch.needCountry ? 'Pick the country first. This list then shows only that country.' : ch.loading ? 'Loading the list from Cato…' : ch.src === 'state' ? 'Cato needs a state for this country. Pick from the list.' : ch.src === 'timezone' && ch.country ? 'Showing only time zones in the country you picked.' : ch.strict ? 'Pick from the list.' : 'Pick from the list, or choose Other to type a value.';
           return { ...base, ...forced, help, type: 'choice', opts: ch.opts, strict: ch.strict, src: ch.src, country: ch.country, loading: !!ch.loading, needCountry: !!ch.needCountry, needFirst: ch.needFirst || '', entry };
         }
-        return { ...base, ...entryHint(base.path[base.path.length - 1], a.description, 'string'), type: 'text', mono: /ip|cidr|subnet|range|mac/i.test(base.path[base.path.length - 1]) };
+        return { ...base, ...entryHint(name, a.description, 'string'), type: 'text', mono: /ip|cidr|subnet|range|mac/i.test(name) };
       }
-      if (t === 'number') return { ...base, ...entryHint(base.path[base.path.length - 1], a.description, 'number'), type: 'number' };
+      if (t === 'number') return { ...base, ...entryHint(name, a.description, 'number'), type: 'number' };
       if (t === 'bool') return { ...base, type: 'bool' };
       if (Array.isArray(t) && (t[0] === 'list' || t[0] === 'set') && (t[1] === 'string' || t[1] === 'number')) return { ...base, type: 'lines', elem: t[1], entry: 'Enter one value per line.' };
+      if (Array.isArray(t) && t[0] === 'map' && (t[1] === 'string' || t[1] === 'number')) return { ...base, type: 'lines', map: true, entry: 'Enter one key=value per line.' };
       return { ...base, type: 'json', ph: JSON.stringify(placeholderFor(t), null, 2) };
     }
-    walkAttrs(block.attributes, block.block_types, [], '', true);
+    walkAttrs(block.attributes, block.block_types, [], o.group || '', true);
     return out;
   }
 
@@ -185,29 +234,89 @@
   }
 
   // Build the nested values object from the flat form values; report missing/invalid fields.
-  function assemble(fields, get) {
+  function assemble(fields, get, inRow) {
     const vals = {}, errs = {}, set = new Set();
+    const relOf = f => f.rel || f.path;
     const put = (path, v) => { let o = vals; for (const s of path.slice(0, -1)) o = o[s] = o[s] || {}; o[path[path.length - 1]] = v; };
+    const mark = p => { for (let i = 1; i <= p.length; i++) set.add(p.slice(0, i).join('.')); };
     for (const f of fields) {
+      const p = relOf(f);
+      if (f.type === 'rows') {
+        const arr = [], raw = get(f);
+        if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+          // A CSV cell holds the whole list as JSON.
+          let v; try { v = JSON.parse(raw); } catch (e) { errs[f.k] = 'Not valid JSON: ' + e.message; continue; }
+          if (f.map ? (!v || typeof v !== 'object' || Array.isArray(v)) : !Array.isArray(v)) { errs[f.k] = f.map ? 'Must be a JSON object: { … }' : 'Must be a JSON list: [ … ]'; continue; }
+          put(p, v); mark(p); continue;
+        }
+        for (let i = 0; i < f.count; i++) {
+          const sub = assemble(f.rowFields(i), get, true);
+          if (!Object.keys(sub.vals).length) continue;          // an untouched row is ignored
+          Object.assign(errs, sub.errs); arr.push(sub.vals);
+        }
+        if (arr.length && f.map) {
+          const obj = {};
+          arr.forEach((r, i) => { const key = r._key; delete r._key; if (key === undefined) return; if (key in obj) errs[`${f.k}[${i}]._key`] = 'This key is used twice'; obj[key] = r; });
+          put(p, obj); mark(p);
+        } else if (arr.length) { put(p, arr); mark(p); }
+        continue;
+      }
       let v = get(f);
-      if (v === undefined || v === null || String(v).trim() === '') { if (f.emptyDefault !== undefined) put(f.path, f.emptyDefault); continue; }
-      if (typeof v === 'string' && v.startsWith('@link:')) { put(f.path, v); set.add(f.k); for (let i = 1; i < f.path.length; i++) set.add(f.path.slice(0, i).join('.')); continue; }
+      if (v === undefined || v === null || String(v).trim() === '') { if (f.emptyDefault !== undefined) put(p, f.emptyDefault); continue; }
+      if (typeof v === 'string' && v.startsWith('@link:')) { put(p, v); mark(p); continue; }
       if (f.type === 'number') { const n = Number(v); if (Number.isNaN(n)) { errs[f.k] = 'Must be a number'; continue; } v = n; }
       else if (f.type === 'bool') v = String(v) === 'true';
-      else if (f.type === 'lines') { v = String(v).split(/\r?\n|,/).map(s => s.trim()).filter(Boolean); if (f.elem === 'number') v = v.map(Number); }
+      else if (f.type === 'lines' && f.map) { const m = {}; for (const line of String(v).split(/\r?\n/)) { const i = line.indexOf('='); if (i > 0) m[line.slice(0, i).trim()] = line.slice(i + 1).trim(); } v = m; }
+      else if (f.type === 'lines' || f.type === 'multi') { v = String(v).split(/\r?\n|,/).map(s => s.trim()).filter(Boolean); if (f.elem === 'number') v = v.map(Number); if (f.type === 'multi') { const bad = v.filter(x => !f.opts.includes(x)); if (bad.length) { errs[f.k] = `Not a valid value: ${bad.join(', ')}`; continue; } } }
       else if (f.type === 'json') { try { v = JSON.parse(v); } catch (e) { errs[f.k] = 'Not valid JSON: ' + e.message; continue; } }
       else v = String(v).trim();
-      put(f.path, v); set.add(f.k);
-      for (let i = 1; i < f.path.length; i++) set.add(f.path.slice(0, i).join('.'));
+      if (f.wrapRef) v = { by: /^\d+$/.test(v) || (f.opts || []).some(o => o.v === v) ? 'ID' : 'NAME', input: v };
+      put(p, v); mark(p);
     }
+    const anySet = set.size > 0;
     for (const f of fields) {
-      if (set.has(f.k) || errs[f.k]) continue;
-      if (f.req) errs[f.k] = 'Required';
-      else if (f.reqInGroup && f.path.length > 1 && set.has(f.path.slice(0, -1).join('.'))) errs[f.k] = `Required when ${f.group} is filled in`;
+      const p = relOf(f);
+      if (set.has(p.join('.')) || errs[f.k]) continue;
+      const parentSet = p.length > 1 ? set.has(p.slice(0, -1).join('.')) : inRow && anySet;
+      if (f.fill !== undefined && parentSet) { put(p, f.fill); continue; }
+      if (f.req) errs[f.k] = f.type === 'rows' ? `Add at least one ${f.item.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase())}` : 'Required';
+      else if (f.reqInGroup && p.length > 1 && set.has(p.slice(0, -1).join('.'))) errs[f.k] = `Required when ${f.group} is filled in`;
     }
     return { vals, errs };
   }
 
-  const api = { buildFields, assemble, choicesFor, domainsFor, entryHint, humanize, portsFor };
+  // Read queries: turns a query's GraphQL arguments into the same block format as a Terraform
+  // resource, so read and write forms share one form engine. Input objects become groups,
+  // lists of input objects become rows, enums dropdowns, "XRefInput" references a picker.
+  const REF_LOOKUP = { SiteRefInput: 'site', CountryRefInput: 'country', UserRefInput: 'vpnUser', NetworkConfigDhcpRelayGroupRefInput: 'dhcpRelayGroup' };
+  function readBlock(op, I, skipArg) {
+    const conv = (f, name, stack) => {
+      const a = { description: f.d || '', x_gql: true, x_label: humanize(name) };
+      if (f.r) a.required = true; else a.optional = true;
+      if (f.def !== undefined && f.k === 'ENUM') a.x_def = String(f.def).replace(/^"|"$/g, '');
+      if (stack.length && /RefInput$/.test(stack[stack.length - 1])) { if (name === 'by') a.x_label = 'Find by'; if (name === 'input') a.x_label = 'ID or name'; }
+      if (f.k === 'ENUM') { a.type = f.l ? ['list', 'string'] : 'string'; a.x_enum = (I.enums[f.t] || f.e || []); return a; }
+      if (f.k === 'INPUT_OBJECT') {
+        const T = I.types[f.t];
+        if (!T || stack.includes(f.t) || stack.length > 5) return { ...a, type: 'string', x_json: true, x_ph: f.l ? '[]' : '{}' };
+        if (!f.l && REF_LOOKUP[f.t] && T.by && T.input) return { ...a, type: 'string', x_ref: REF_LOOKUP[f.t] };
+        const attrs = {}; for (const [n, sf] of Object.entries(T)) attrs[n] = conv(sf, n, [...stack, f.t]);
+        return { ...a, nested_type: { nesting_mode: f.l ? 'list' : 'single', attributes: attrs } };
+      }
+      const num = /^(Int|Float|Long)/.test(f.t), bool = f.t === 'Boolean';
+      if (f.l) return { ...a, type: ['list', num ? 'number' : 'string'] };
+      a.type = num ? 'number' : bool ? 'bool' : 'string';
+      if (f.t === 'TimeFrame' || /timeFrame/i.test(name)) Object.assign(a, { x_list: 'tf-list', x_ph: 'last.P1D', x_entry: 'Pick a time frame, or type one: last.PT1H, last.P1D, last.P7D, or utc.2026-11-01/{00:00:00--23:59:59}.' });
+      return a;
+    };
+    const attrs = {};
+    for (const arg of op.a) {
+      if (skipArg && skipArg(arg.n)) continue;
+      attrs[arg.n] = conv({ t: arg.t, k: arg.k, l: arg.l, r: arg.r, d: arg.d, e: arg.e }, arg.n, []);
+    }
+    return { attributes: attrs };
+  }
+
+  const api = { buildFields, assemble, choicesFor, domainsFor, entryHint, humanize, portsFor, readBlock };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CTFC_FIELDS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

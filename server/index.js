@@ -264,7 +264,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, e.status || 500, { error: e.message || 'Server error' });
     }
   }
-  const cat = url.pathname.match(/^\/catalog\/(read|enums|geo)\.json$/);
+  const cat = url.pathname.match(/^\/catalog\/(read|enums|geo|inputs)\.json$/);
   if (cat) return send(res, 200, fs.readFileSync(path.join(__dirname, '..', 'catalog', cat[1] + '.json')), MIME['.json']);
   let p = url.pathname === '/' ? '/index.html' : url.pathname;
   const fp = path.normalize(path.join(PUBLIC, p));

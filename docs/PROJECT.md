@@ -33,6 +33,7 @@ server/
   cato.js      GraphQL client, catalog-only queries, key test (accountSnapshot.id)
   tf.js        Terraform runner: one workspace per account, res_<name>.tf.json per resource
 catalog/read.json   163 queries generated from catocli 3.3.0 (PyPI)
+catalog/inputs.json every GraphQL input type and enum the queries use (catalog/build_inputs.py)
 test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm test)
 ```
 - **Write flow:** write `pending.tf.json` → `terraform plan -out` → show the plan and flag any change you didn't ask for → apply → keep the resource as `res_<name>.tf.json`.
@@ -51,13 +52,14 @@ test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm 
   - done: States page per account (reads terraform.tfstate), edit a resource in place, destroy a resource or a deployment
   - done: CSV for single resources in Write mode (one deployment, rows checked incl. dropdown values)
   - done (0.2.0): in-app updates from GitHub. server/update.js checks main's package.json + CHANGELOG.md; applies with git pull (git installs) or the main tarball (ZIP installs); server/run.js restarts on exit 75. Bump package.json version and add a CHANGELOG.md section with every release.
-  - next: read templates; "add row" editor for lists of objects; CSV for single resources
+  - next: read templates
 - **0.3:**
   - import existing accounts using catocli export/import, bundled with an embedded Python
   - "plan shows no changes" check after an import
 - **0.3.0:** installers built but PARKED (not published): managed devices would block unsigned installers, and signing with the Reaper Apple Developer ID would show that name as developer. Keep ZIP/Git installs. Revisit if Cato provides signing certs. Details: Windows: Inno Setup, per-user install in %LOCALAPPDATA%\Programs, bundled Node in runtime\, shortcut runs `Cato TF Console.cmd` (server window). macOS: .app with a small C launcher + universal Node; runs the console from a copy in ~/Library/Application Support/Cato TF Console/app so updates never modify the signed bundle; runs in the background (Stop button). Built by .github/workflows/release.yml on v* tags; mac signing/notarization via secrets (Apple Developer ID from the Reaper account). In-app Terraform download (server/terraform-install.js). Windows signing still open.
-- **0.4:**
-  - signed Windows installer, auto-update of the catalog and provider
+- **0.4.0 (done):** no JSON boxes anywhere. catalog/inputs.json (built by catalog/build_inputs.py from catocli models) holds every GraphQL input type; fields.js readBlock() turns a query's arguments into a provider-style block so read and write share one form engine. Lists of objects are "rows" fields (keys `list[i].field`, count `list#n`), maps of objects are rows with a Key box, *RefInput site/country/user/DHCP relay become live entityLookup pickers sent as {by, input}, other refs show "Find by" (filled with ID when the group is used) + "ID or name". Write site_id/host_id and rule site/host/user/interface ids are live pickers. test/coverage-tests.js fails if any read or write field (real provider 0.0.98 schema in test/fixtures) is a JSON box.
+- **Next:**
+  - auto-update of the catalog and provider
 - **Later:**
   - optional Docker image for a shared server install
   - phone access through Cato ZTNA

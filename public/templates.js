@@ -87,7 +87,7 @@ function templateEditorHTML() {
 function tplItemHTML(it, i) {
   const form = formOf('tpl:' + it.label), fields = formFields(form), open = S.tplOpen[it.label] !== false;
   wantLookups(it.values);
-  const filled = Object.values(it.values).filter(v => v !== '' && v != null).length;
+  const filled = Object.entries(it.values).filter(([k, v]) => !k.endsWith('#n') && v !== '' && v != null).length;
   const req = fields.filter(f => f.req), opt = fields.filter(f => !f.req);
   return `<section class="tpl-item"><div class="tpl-item-h">
       <button class="tpl-tog" data-act="tpl-tog" data-l="${esc(it.label)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'}">${open ? '▾' : '▸'}</button>
@@ -137,7 +137,7 @@ function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr,
 Object.assign(S, { wInput: 'manual', wCsv: { text: '', name: '', check: null, open: false } });
 function singleCsvColumns(type) {
   const cols = [{ c: 'terraform_name', req: true }];
-  const fields = writeFields(type, S.wvalues).filter(f => f.type !== 'json' && f.ph !== 'Set by Cato');
+  const fields = writeFields(type, S.wvalues).filter(f => f.type !== 'json' && f.type !== 'rows' && f.ph !== 'Set by Cato');
   for (const f of [...fields.filter(f => f.req), ...fields.filter(f => !f.req)]) {
     const v = S.wvalues[f.k], has = v !== undefined && v !== '';
     cols.push({ c: f.k, req: f.req && !has, ex: has ? v : '' });
@@ -239,7 +239,7 @@ function runCsvColumns(t) {
   for (const it of t.items) {
     const fields = writeFields(it.type, it.values), pre = it.values;
     for (const f of fields) {
-      if (f.type === 'json' || isLink(pre[f.k])) continue;
+      if (f.type === 'json' || f.type === 'rows' || isLink(pre[f.k])) continue;
       const has = pre[f.k] !== undefined && pre[f.k] !== '';
       if (f.req || has) cols.push({ c: `${it.label}.${f.k}`, req: f.req && !has, ex: has ? pre[f.k] : '' });
     }
@@ -356,11 +356,19 @@ async function stDestroy(body) {
 // Saved Terraform values -> the flat form values the write form uses.
 function valuesToForm(type, values) {
   const get = (o, p) => p.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
-  const out = {}, fields = writeFields(type, {});
-  for (const f of fields) {
-    const v = get(values, f.path); if (v === undefined || v === null) continue;
-    out[f.k] = f.type === 'json' ? JSON.stringify(v, null, 2) : f.type === 'lines' ? (Array.isArray(v) ? v.join('\n') : String(v)) : String(v);
-  }
+  const out = {};
+  (function fill(fields, obj) {
+    for (const f of fields) {
+      const v = get(obj, f.rel || f.path); if (v === undefined || v === null) continue;
+      if (f.type === 'rows') {
+        const arr = f.map && !Array.isArray(v) ? Object.entries(v).map(([key, row]) => ({ ...row, _key: key })) : Array.isArray(v) ? v : Object.values(v);
+        out[f.k + '#n'] = String(arr.length);
+        arr.forEach((row, i) => fill(f.rowFields(i), row));
+        continue;
+      }
+      out[f.k] = f.type === 'json' ? JSON.stringify(v, null, 2) : f.type === 'lines' && f.map ? Object.entries(v).map(([a, b]) => `${a}=${b}`).join('\n') : f.type === 'lines' || f.type === 'multi' ? (Array.isArray(v) ? v.join('\n') : String(v)) : String(v);
+    }
+  })(writeFields(type, {}), values);
   return out;
 }
 async function startEdit(address) {

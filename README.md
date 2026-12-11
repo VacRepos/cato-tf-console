@@ -58,12 +58,14 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
   - Reseller and customer grouping, color-coded keys (green = read-only, red = write), keys that never expire, and Test key.
   - Key values are encrypted on save and can't be read back.
 - **Read mode.**
-  - All 163 queries from the Cato schema (catocli 3.3.0), with forms generated from the schema.
+  - All 163 queries from the Cato schema (catocli 3.3.0), with forms generated from the schema: every option is a box, dropdown, tick box or list with + Add. No JSON to type.
+  - Sites are picked from a list loaded from Cato.
   - The account ID is always forced to the account you picked.
   - A CSV option that runs one query per row, with Generate CSV.
   - Results as a table, raw JSON, and the exact request. Download as CSV or JSON.
 - **Write mode.**
   - Every resource in the Cato Terraform provider, with forms generated from the provider's own schema.
+  - Lists of settings (e.g. firewall rule sources) use + Add / Remove. Site and host IDs are picked from a list loaded from Cato.
   - Dropdowns for every value with a known list (from the Cato API), searchable country/state/time zone pickers with starred countries, and a clear prompt for typed values (bandwidth in Mbps, CIDR, IPs).
   - Plan, approve, apply. A warning if a plan changes anything you didn't ask for.
   - Production accounts need the account name typed before an apply.
@@ -77,7 +79,6 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
 
 - Read templates (saved query combinations).
 - Importing resources that already exist in an account (brownfield). They will show up under States when import arrives.
-- Lists of objects (e.g. firewall rule sources) are still entered as JSON.
 - Signed installers.
 
 ## How your keys are protected
