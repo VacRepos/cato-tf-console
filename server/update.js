@@ -113,10 +113,14 @@ async function apply() {
   const dir = APP_DIR(), from = localVersion();
   try {
     if (installKind() === 'git') {
-      const st = await run('git', ['status', '--porcelain', '--untracked-files=no'], dir);
+      // core.fileMode=false: a permission-only change (e.g. chmod +x start.sh on a Mac) is not an edit.
+      const st = await run('git', ['-c', 'core.fileMode=false', 'status', '--porcelain', '--untracked-files=no'], dir);
       if (st.code !== 0) throw uerr('git status failed:\n' + st.out);
-      if (st.out.trim()) throw uerr(`Files in the app folder were changed by hand, so the update would overwrite them:\n${st.out.trim()}\n\nUndo them (git checkout -- .) or commit them, then update again.`, 409);
-      const p = await run('git', ['pull', '--ff-only', 'origin', BRANCH], dir);
+      if (st.out.trim()) {
+        const files = st.out.trim().split(/\r?\n/).map(l => l.trim().replace(/^\S+\s+/, '').replace(/^"|"$/g, '')).filter(Boolean);
+        throw uerr(`These app files were edited on this computer, and the update would overwrite them:\n${files.join('\n')}\n\nTo throw away those edits, run this in the app folder, then update again:\ngit checkout -- ${files.map(f => /\s/.test(f) ? `"${f}"` : f).join(' ')}`, 409);
+      }
+      const p = await run('git', ['-c', 'core.fileMode=false', 'pull', '--ff-only', 'origin', BRANCH], dir);
       if (p.code !== 0) throw uerr('git pull failed:\n' + p.out, 502);
       return { ok: true, kind: 'git', from, to: localVersion(), output: p.out.trim() };
     }

@@ -2,6 +2,11 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.3 — 2026-12-11
+- Updates no longer stop because start.sh was made runnable on a Mac (chmod +x). A permission change isn't treated as an edit.
+- If an update does stop because app files were edited, it now lists the files and the exact command to undo the edits.
+- start.sh and setup.sh are marked runnable, so ./start.sh works on a Mac without chmod.
+
 ## 0.4.2 — 2026-12-11
 - Copy all: copies everything in the results tab. The Results table copies every row and column as columns you can paste into Excel or a sheet; Raw JSON and Request copy their text. In Write, Copy all copies the full Terraform plan or output.
 - Ctrl+A (Cmd+A on a Mac) after clicking in the results selects just the results, not the whole page.

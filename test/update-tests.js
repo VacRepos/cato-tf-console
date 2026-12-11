@@ -53,11 +53,15 @@ const gh = http.createServer((req, res) => {
     assert.strictEqual(fs.readFileSync(path.join(app, 'my-notes.txt'), 'utf8'), 'mine');
   });
   t('after updating there is nothing newer', async () => { const r = await U.check(); assert.ok(r.ok); assert.strictEqual(r.available, false); });
-  t('a Git install refuses to update over hand-edited files', async () => {
+  t('a Git install ignores permission changes but refuses to update over edited files', async () => {
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: app }); execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '-A'], { cwd: app }); execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'x'], { cwd: app });
     assert.strictEqual(U.installKind(), 'git');
+    // A permission-only change (chmod +x) is not an edit: the update goes past the check (and then
+    // fails only because this test repo has no GitHub remote).
+    fs.chmodSync(path.join(app, 'README.md'), 0o755);
+    await assert.rejects(U.apply(), e => /git pull failed/.test(e.message));
     fs.appendFileSync(path.join(app, 'README.md'), '\nedited');
-    await assert.rejects(U.apply(), e => /changed by hand/.test(e.message) && /README\.md/.test(e.message));
+    await assert.rejects(U.apply(), e => /edited on this computer/.test(e.message) && /git checkout -- README\.md/.test(e.message));
   });
   t('the launcher restarts the server after exit code 75', () => {
     const fake = path.join(tmp, 'runner'); fs.mkdirSync(path.join(fake, 'server'), { recursive: true });
