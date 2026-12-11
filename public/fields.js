@@ -234,7 +234,13 @@
   const WHEN = {
     cato_network_range: { on: 'range_type', label: 'Range type',
       need: { Routed: ['gateway'], VLAN: ['vlan'] },
-      only: { gateway: ['Routed'], internet_only: ['Routed'], vlan: ['VLAN'], 'dhcp_settings.': ['Native', 'VLAN'] } }
+      only: { gateway: ['Routed'], internet_only: ['Routed'], vlan: ['VLAN'], 'dhcp_settings.': ['Native', 'VLAN'] },
+      // Cato needs to know which LAN interface the range is on: its ID, or its port.
+      oneOf: [{ keys: ['interface_id', 'interface_index'], note: 'Set Interface ID or Interface index', msg: 'Say which LAN interface this range is on: Interface ID (or link it to the LAN interface) or Interface index (its port)' }] },
+    // A LAN-type interface needs its own IP and subnet; Cato rejects it with them empty.
+    cato_lan_interface: { on: 'dest_type', label: 'Destination type',
+      need: Object.fromEntries(['LAN', 'VRRP_AND_LAN', 'LAN_LAG_MASTER', 'LAN_LAG_MASTER_AND_VRRP', 'LAN_AND_HA'].map(t => [t, ['local_ip', 'subnet']])),
+      only: { lag_min_links: ['LAN_LAG_MASTER', 'LAN_LAG_MASTER_AND_VRRP'] } }
   };
   function applyWhen(w, fields, values, kpre) {
     const pre = kpre ? kpre + '.' : '', v = String(values[pre + w.on] ?? '').trim(), known = v && !v.startsWith('@link:');
@@ -245,9 +251,10 @@
       const rel = f.rel ? f.rel.join('.') : f.k.slice(pre.length), only = onlyFor(rel), need = needFor(rel);
       if (known && only && !only.includes(v)) continue;                       // not used for this type
       if (known && need.includes(v)) { out.push({ ...f, req: true, reqInGroup: true, whenNote: `Required for ${v} ranges` }); continue; }
-      if (!known && (need.length || only)) { out.push({ ...f, whenNote: need.length ? `Required when ${w.label} is ${need.join(' or ')}` : `Only used when ${w.label} is ${only.join(' or ')}` }); continue; }
+      if (!known && (need.length || only)) { out.push({ ...f, whenNote: need.length ? `Required when ${w.label} is ${need.length > 3 ? 'a LAN type' : need.join(' or ')}` : `Only used when ${w.label} is ${only.join(' or ')}` }); continue; }
       out.push(f);
     }
+    for (const g of w.oneOf || []) for (const f of out) { const rel = f.rel ? f.rel.join('.') : f.k.slice(pre.length); if (g.keys.includes(rel)) { f.oneOf = { keys: g.keys, msg: g.msg }; f.whenNote = f.whenNote || g.note; } }
     return out;
   }
 
@@ -302,7 +309,12 @@
       if (f.wrapRef) { const m = /\(([^()]+)\)\s*$/.exec(v); if (m && (f.opts || []).some(o => o.v === m[1])) v = m[1]; v = { by: /^\d+$/.test(v) || (f.opts || []).some(o => o.v === v) ? 'ID' : 'NAME', input: v }; }
       put(p, v); mark(p);
     }
-    const anySet = set.size > 0;
+    const anySet = set.size > 0, doneOne = new Set();
+    for (const f of fields) {
+      if (!f.oneOf || doneOne.has(f.oneOf.msg)) continue;
+      doneOne.add(f.oneOf.msg);
+      if (!f.oneOf.keys.some(k => set.has(k))) errs[f.k] = f.oneOf.msg;
+    }
     for (const f of fields) {
       const p = relOf(f);
       if (set.has(p.join('.')) || errs[f.k]) continue;

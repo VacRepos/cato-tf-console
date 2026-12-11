@@ -125,16 +125,17 @@ function csvStamp() { const d = new Date(), p2 = n => String(n).padStart(2, '0')
 S.csvPickOpen = S.csvPickOpen || {};
 const LOCK_SVG = (c, label) => `<svg width="12" height="12" viewBox="0 0 16 16" ${label ? 'role="img" aria-label="Required"' : 'aria-hidden="true"'}><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="${c}" stroke-width="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="${c}" stroke-width="1.6"/></svg>`;
 function csvPicked(key) { const s = S.st && S.st.settings && S.st.settings.csvCols; return new Set((s && Array.isArray(s[key]) && s[key]) || []); }
-function csvChosen(key, cols) { const p = csvPicked(key); return cols.filter(x => x.req || p.has(x.c)); }
+const colOn = (x, p) => x.req || p.has(x.c) || (x.def && !p.has('!' + x.c));
+function csvChosen(key, cols) { const p = csvPicked(key); return cols.filter(x => colOn(x, p)); }
 async function saveCsvPicks(key, list) {
   const st = S.st.settings || {}; S.st.settings = { ...st, csvCols: { ...(st.csvCols || {}), [key]: list } };
   try { await api('POST', '/api/settings', { csvCols: { [key]: list } }); } catch (e) { toast('Could not save your column choice: ' + e.message); }
 }
 function csvPickerHTML(key, cols) {
-  const p = csvPicked(key), nReq = cols.filter(x => x.req).length, opt = cols.filter(x => !x.req), nExtra = opt.filter(x => p.has(x.c)).length;
+  const p = csvPicked(key), nReq = cols.filter(x => x.req).length, opt = cols.filter(x => !x.req), nExtra = opt.filter(x => colOn(x, p)).length;
   const open = S.csvPickOpen[key] ?? true;
-  const chip = x => { const on = x.req || p.has(x.c); return `<label class="cp-chip${x.req ? ' req' : on ? ' on' : ''}"><input type="checkbox"${on ? ' checked' : ''}${x.req ? ' disabled' : ` data-act="csvcol-toggle" data-key="${esc(key)}" data-col="${esc(x.c)}"`}><span class="cp-t"><span class="cp-l">${esc(x.label || x.c)}${x.req ? LOCK_SVG('var(--warn)', true) : ''}</span><code>${esc(x.c)}</code>${x.note ? `<span class="cp-note">${esc(x.note)}</span>` : ''}${x.hint ? `<span class="cp-hint">${esc(x.hint)}</span>` : ''}</span></label>`; };
-  const counts = list => { const r = list.filter(x => x.req).length, o = list.length - r, e = list.filter(x => !x.req && p.has(x.c)).length; return [r ? `${r} required` : '', o ? `${e} of ${o} optional` : ''].filter(Boolean).join(' · '); };
+  const chip = x => { const on = colOn(x, p); return `<label class="cp-chip${x.req ? ' req' : on ? ' on' : ''}"><input type="checkbox"${on ? ' checked' : ''}${x.req ? ' disabled' : ` data-act="csvcol-toggle" data-key="${esc(key)}" data-col="${esc(x.c)}"`}><span class="cp-t"><span class="cp-l">${esc(x.label || x.c)}${x.req ? LOCK_SVG('var(--warn)', true) : ''}</span><code>${esc(x.c)}</code>${x.note ? `<span class="cp-note">${esc(x.note)}</span>` : ''}${x.hint ? `<span class="cp-hint">${esc(x.hint)}</span>` : ''}</span></label>`; };
+  const counts = list => { const r = list.filter(x => x.req).length, o = list.length - r, e = list.filter(x => !x.req && colOn(x, p)).length; return [r ? `${r} required` : '', o ? `${e} of ${o} optional` : ''].filter(Boolean).join(' · '); };
   const links = (list, sec) => list.some(x => !x.req) ? `<span class="cp-links"><button type="button" class="linkbtn" data-act="csvcol-all" data-key="${esc(key)}"${sec !== undefined ? ` data-sec="${esc(sec)}"` : ''}>Add all optional</button><span aria-hidden="true">|</span><button type="button" class="linkbtn" data-act="csvcol-none" data-key="${esc(key)}"${sec !== undefined ? ` data-sec="${esc(sec)}"` : ''}>Required only</button></span>` : '';
   // Groups inside a list (Basics, Native range, Location…), as in the form.
   const groupsHTML = list => { const g = new Map(); for (const x of list) { const n = x.group || 'Other'; if (!g.has(n)) g.set(n, []); g.get(n).push(x); } return [...g].map(([n, l]) => `<div class="cp-group"><div class="cp-gh"><h4>${esc(n)}</h4><span class="muted">${counts(l)}</span></div><div class="cp-grid">${l.map(chip).join('')}</div></div>`).join(''); };
@@ -150,9 +151,11 @@ function csvPickerHTML(key, cols) {
 // The CSV file: header of the chosen columns, then two example rows.
 function csvFromCols(cols, first) { return [cols.map(x => x.c).join(','), [first, ...cols.slice(1).map(x => x.ex ?? '')].map(csvEsc).join(',')].join('\n') + '\n'; }
 Object.assign(ACT, {
-  'csvcol-toggle': async el => { const k = el.dataset.key, c = el.dataset.col, p = csvPicked(k); if (p.has(c)) p.delete(c); else p.add(c); await saveCsvPicks(k, [...p]); },
-  'csvcol-all': async el => { const k = el.dataset.key, sec = el.dataset.sec, cols = ((S.csvPickCols || {})[k] || []).filter(x => !x.req && (sec === undefined || (x.section || '') === sec)), p = csvPicked(k); cols.forEach(x => p.add(x.c)); await saveCsvPicks(k, [...p]); },
-  'csvcol-none': async el => { const k = el.dataset.key, sec = el.dataset.sec; if (sec === undefined) return saveCsvPicks(k, []); const drop = new Set(((S.csvPickCols || {})[k] || []).filter(x => (x.section || '') === sec).map(x => x.c)); await saveCsvPicks(k, [...csvPicked(k)].filter(c => !drop.has(c))); }
+  'csvcol-toggle': async el => { const k = el.dataset.key, c = el.dataset.col, p = csvPicked(k), x = ((S.csvPickCols || {})[k] || []).find(y => y.c === c);
+    if (x && x.def) { if (colOn(x, p)) { p.delete(c); p.add('!' + c); } else p.delete('!' + c); } else if (p.has(c)) p.delete(c); else p.add(c);
+    await saveCsvPicks(k, [...p]); },
+  'csvcol-all': async el => { const k = el.dataset.key, sec = el.dataset.sec, cols = ((S.csvPickCols || {})[k] || []).filter(x => !x.req && (sec === undefined || (x.section || '') === sec)), p = csvPicked(k); cols.forEach(x => { p.add(x.c); p.delete('!' + x.c); }); await saveCsvPicks(k, [...p]); },
+  'csvcol-none': async el => { const k = el.dataset.key, sec = el.dataset.sec, cols = ((S.csvPickCols || {})[k] || []).filter(x => !x.req && (sec === undefined || (x.section || '') === sec)), p = csvPicked(k); cols.forEach(x => { p.delete(x.c); if (x.def) p.add('!' + x.c); }); await saveCsvPicks(k, [...p]); }
 });
 document.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.csvpick !== undefined) S.csvPickOpen[e.target.dataset.csvpick] = e.target.open; }, true);
 function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr, textVal, openKey, openVal, note, pickKey }) {
@@ -230,12 +233,14 @@ function resolveCsvRefs(type, values, prefix) {
   }
   return { errs, pending };
 }
+let DEFVALS = null;   // values that already fill a column (form or template), while columns are built
 function singleCsvColumns(type) {
+  DEFVALS = S.wvalues;
   const cols = [{ c: 'terraform_name', label: 'Terraform name', req: true, group: 'Basics' }];
   const fields = writeFields(type, S.wvalues).filter(f => f.type !== 'json' && f.type !== 'rows' && f.ph !== 'Set by Cato');
   for (const f of fields) {
     const v = S.wvalues[f.k], has = v !== undefined && v !== '';
-    cols.push({ f, c: f.k, label: f.label, req: f.req && !has, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : f.whenNote || '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Form value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? v : f.src === 'ref' ? refExample(f) : '' });
+    cols.push({ f, c: f.k, label: f.label, req: f.req && !has, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : f.whenNote || '', def: !!(f.whenNote && /^Required/.test(f.whenNote)) || !!(f.oneOf && !f.oneOf.keys.some(k => String((DEFVALS || {})[k] ?? '').trim())), hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Form value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? v : f.src === 'ref' ? refExample(f) : '' });
   }
   return cols;
 }
@@ -261,7 +266,7 @@ function singleCsvCheck(type) {
     if (csvLookupsPending(values)) out.pending = true;
     const typed = { ...values }, rr = resolveCsvRefs(type, values, ''); if (rr.pending) out.pending = true; errs.push(...rr.errs);
     const fl = writeFields(type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
-    for (const [k, e] of Object.entries(res.errs)) errs.push(`${k}: ${e}`);
+    for (const [k, e] of Object.entries(res.errs)) errs.push(`${k}: ${e}` + (!head.includes(k) ? ` (your file has no ${k} column: tick it in the column list and generate again, or add the column)` : ''));
     errs.push(...csvValueErrors(fl, values, ''));
     const targets = rowTargets(type, values, typed, '');
     out.rows.push({ rowNo: ri + 2, name, vals: res.vals, errs, targets, ckey: rowKey(name, targets) });
@@ -301,7 +306,30 @@ const SITE_TYPES = ['cato_socket_site', 'cato_ipsec_site'];
 const hasSiteId = type => !!(S.schema && S.schema.resources[type] && S.schema.resources[type].block.attributes && S.schema.resources[type].block.attributes.site_id);
 function siteItemOf(items) { const s = items.filter(i => SITE_TYPES.includes(i.type)); return s.length === 1 ? s[0] : null; }
 function unlinkedSiteItems(items) { const site = siteItemOf(items); return site ? items.filter(i => i !== site && hasSiteId(i.type) && !String(i.values.site_id || '').trim()) : []; }
-function autoLinkSites(items) { const site = siteItemOf(items), list = unlinkedSiteItems(items); for (const i of list) i.values.site_id = '@link:' + site.label; return list.length; }
+// A network range in a template with one LAN interface sits on that interface.
+function lanItemOf(items) { const l = items.filter(i => i.type === 'cato_lan_interface'); return l.length === 1 ? l[0] : null; }
+function unlinkedRangeItems(items) { const lan = lanItemOf(items); return lan ? items.filter(i => i.type === 'cato_network_range' && !String(i.values.interface_id || '').trim() && !String(i.values.interface_index || '').trim()) : []; }
+function autoLinkSites(items) {
+  const site = siteItemOf(items), list = unlinkedSiteItems(items), lan = lanItemOf(items), ranges = unlinkedRangeItems(items);
+  for (const i of list) i.values.site_id = '@link:' + site.label;
+  for (const i of ranges) i.values.interface_id = '@link:' + lan.label;
+  return list.length + ranges.length;
+}
+// Ports in one template run: a LAN interface must not take the new site's native LAN port, and
+// two interfaces of the same site can't share a port.
+function templatePortIssues(t, valsBy) {
+  const errs = [], site = siteItemOf(t.items); if (!site) return errs;
+  const sv = valsBy[site.label] || {}, conn = sv.connection_type, p = CTFC_FIELDS.portsFor(conn), native = sv['native_range.interface_index'] || (p && p.def) || '';
+  const used = {};
+  for (const it of t.items) {
+    if (!['cato_lan_interface', 'cato_wan_interface'].includes(it.type)) continue;
+    const v = valsBy[it.label] || {}; if (String(v.site_id || '') !== '@link:' + site.label) continue;
+    const port = String(v.interface_id || '').trim(); if (!port) continue;
+    if (port === native) errs.push(`${it.label}.interface_id: ${port} is the new site’s native LAN port (set by the site’s Native range${sv['native_range.interface_index'] ? '' : `, the default for ${String(conn).replace(/^SOCKET_/, '')}`}). Pick another port, or this would reconfigure the native LAN.`);
+    if (used[port]) errs.push(`${it.label}.interface_id: ${port} is already used by ${used[port]} in this run.`); else used[port] = it.label;
+  }
+  return errs;
+}
 function runFieldsOf(it) {
   const form = formOf('run:' + it.label), fields = formFields(form);
   for (const f of fields) { const pv = it.values[f.k]; f.pre = pv !== undefined && pv !== ''; }
@@ -314,9 +342,10 @@ function templateRunHTML() {
   const pick = `<section class="pane cat" aria-label="Templates">${wmodeSegHTML()}<div class="pane-h"><h2>Templates</h2><span class="count">${list.length}</span></div><p class="src">Shared by all accounts</p>
     ${list.length ? list.map(x => `<button class="cat-item" data-act="trun-pick" data-id="${x.id}" aria-current="${!!t && t.id === x.id}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${x.items.map(i => esc(i.label)).join(' · ')}</span></button>`).join('') : '<p class="muted">No templates yet.</p>'}
     <button class="btn ghost sm" data-act="view" data-v="templates" style="margin-top:10px">Manage templates</button></section>`;
-  if (!t) return `${pick}<section class="pane form"><div class="empty">${list.length ? 'Pick a template on the left to run it.' : 'Create a template first under Templates.'}</div></section><section class="pane out" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section>`;
-  const R = S.trun, csv = R.input === 'csv', unl = unlinkedSiteItems(t.items), siteIt = siteItemOf(t.items);
-  const linkCallout = unl.length ? `<div class="callout"><b>${unl.map(i => esc(i.label)).join(', ')} ${unl.length === 1 ? 'isn’t' : 'aren’t'} attached to the site this template creates.</b><p>So each run asks for ${unl.length === 1 ? 'its' : 'their'} Site ID. If ${unl.length === 1 ? 'it belongs' : 'they belong'} on the new site (${esc(siteIt.label)}), link ${unl.length === 1 ? 'it' : 'them'} and the Site ID is filled in on every run.</p><div class="btn-row"><button class="btn primary" data-act="tpl-autolink">Link ${unl.length === 1 ? 'it' : 'them'} to ${esc(siteIt.label)}</button></div></div>` : '';
+  if (!t) return `${pick}<section class="pane form"><div class="empty">${list.length ? 'Pick a template on the left to run it.' : 'Create a template first under Templates.'}</div></section>${outBackdropHTML()}<section class="pane out${outPaneClass()}" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section>`;
+  const R = S.trun, csv = R.input === 'csv', unl = unlinkedSiteItems(t.items), siteIt = siteItemOf(t.items), unr = unlinkedRangeItems(t.items), lanIt = lanItemOf(t.items);
+  const linkLines = [...unl.map(i => `<li><b>${esc(i.label)}</b> → Site ID: the new site (${esc(siteIt.label)})</li>`), ...unr.map(i => `<li><b>${esc(i.label)}</b> → Interface ID: the LAN interface ${esc(lanIt.label)}</li>`)];
+  const linkCallout = linkLines.length ? `<div class="callout"><b>Some resources aren’t connected to the others in this template.</b><p>Without these links each run asks for the IDs (or fails). Link them and they’re filled in on every run:</p><ul class="m0">${linkLines.join('')}</ul><div class="btn-row"><button class="btn primary" data-act="tpl-autolink">Link ${linkLines.length === 1 ? 'it' : 'them'}</button></div></div>` : '';
   const items = t.items.map(it => {
     wantLookups(R.values[it.label]);
     const { form, fields } = runFieldsOf(it), errs = R.errs[it.label] || {};
@@ -334,7 +363,7 @@ function templateRunHTML() {
     ${csv ? runCsvHTML(t) : `<div class="form-grid"><div class="field${R.errs._name ? ' has-err' : ''}"><label for="trun_name">Run name<span class="req">Required</span></label><input id="trun_name" data-trunname type="text" class="mono" value="${esc(R.name)}" placeholder="e.g. br_chicago" autocomplete="off" spellcheck="false">${R.errs._name ? `<div class="err">${esc(R.errs._name)}</div>` : '<div class="hint">Names this deployment and its resources: each one becomes <code>&lt;run name&gt;_&lt;resource&gt;</code>.</div>'}</div></div>`}
     ${csv ? `<details class="more" data-ro="defaults"${R.open_defaults ? ' open' : ''}><summary>Values for every row (template values; CSV columns override them)</summary>${items}</details>` : items}
   </section>`;
-  return `${pick}${body}<section class="pane out" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section>`;
+  return `${pick}${body}${outBackdropHTML()}<section class="pane out${outPaneClass()}" aria-label="Plan and apply"><div id="woutput">${writeOutputHTML()}</div></section>`;
 }
 
 // CSV columns: run_name, then <resource>.<field> for what still needs a value, then the prefilled
@@ -342,11 +371,12 @@ function templateRunHTML() {
 function runCsvColumns(t) {
   const cols = [{ c: 'run_name', label: 'Run name', req: true, group: 'Every run' }];
   for (const it of t.items) {
+    DEFVALS = it.values;
     const fields = writeFields(it.type, it.values), pre = it.values, rname = CTFC_FIELDS.humanize(it.type.replace(/^cato_/, ''));
     for (const f of fields) {
       if (f.type === 'json' || f.type === 'rows' || f.ph === 'Set by Cato' || isLink(pre[f.k])) continue;
       const has = pre[f.k] !== undefined && pre[f.k] !== '';
-      cols.push({ f, c: `${it.label}.${f.k}`, label: f.label, req: f.req && !has, section: `${it.label} · ${rname}`, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : f.whenNote || '', hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Template value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? pre[f.k] : f.src === 'ref' ? refExample(f) : '' });
+      cols.push({ f, c: `${it.label}.${f.k}`, label: f.label, req: f.req && !has, section: `${it.label} · ${rname}`, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : f.whenNote || '', def: !!(f.whenNote && /^Required/.test(f.whenNote)) || !!(f.oneOf && !f.oneOf.keys.some(k => String((DEFVALS || {})[k] ?? '').trim())), hint: [f.src === 'ref' ? refHint(f) : '', has ? 'Template value used when left empty' : ''].filter(Boolean).join('. '), ex: has ? pre[f.k] : f.src === 'ref' ? refExample(f) : '' });
     }
   }
   return cols;
@@ -376,11 +406,12 @@ function runCsvCheck(t) {
       if (csvLookupsPending(values)) out.pending = true;
       const typed = { ...values }, rr = resolveCsvRefs(it.type, values, it.label + '.'); if (rr.pending) out.pending = true; errs.push(...rr.errs);
       const fl = writeFields(it.type, values), res = CTFC_FIELDS.assemble(fl, f => values[f.k] === undefined ? (f.def || '') : values[f.k]);
-      for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}` + (k === 'site_id' && siteItemOf(t.items) ? ` (for the new site, use “Link them to ${siteItemOf(t.items).label}” above)` : ''));
+      for (const [k, e] of Object.entries(res.errs)) errs.push(`${it.label}.${k}: ${e}` + (k === 'site_id' && siteItemOf(t.items) ? ` (for the new site, use “Link them to ${siteItemOf(t.items).label}” above)` : !head.includes(`${it.label}.${k}`) ? ` (your file has no ${it.label}.${k} column: tick it in the column list and generate again, or add the column)` : ''));
       errs.push(...csvValueErrors(fl, values, it.label + '.'));
       const tg = rowTargets(it.type, values, typed, it.label + ' › '); targets.refs.push(...tg.refs); targets.ports.push(...tg.ports);
-      return { type: it.type, item: it.label, vals: res.vals };
+      return { type: it.type, item: it.label, vals: res.vals, raw: values };
     });
+    errs.push(...templatePortIssues(t, Object.fromEntries(items.map(x => [x.item, x.raw]))));
     out.rows.push({ rowNo, name, items, errs, targets, ckey: rowKey(name, targets) });
   });
   return (R.check = out);
@@ -419,6 +450,8 @@ async function tPlan() {
       return { type: it.type, label: `${R.name}_${it.label}`, values: resolveLinks(res.vals, R.name, t.items) };
     });
     if (Object.keys(R.errs).length) { render(); toast('Fix the highlighted fields first.'); return; }
+    const pi = templatePortIssues(t, Object.fromEntries(t.items.map(it => [it.label, formOf('run:' + it.label).values])));
+    if (pi.length) { S.wErr = 'Check the ports before planning:\n\n' + pi.join('\n'); render(); return; }
     name = R.name;
   }
   S.wbusy = `Running terraform plan for ${resources.length} resource${resources.length === 1 ? '' : 's'}…`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
@@ -501,7 +534,7 @@ Object.assign(ACT, {
   'tm-add': async () => {
     for (const t of TM.sel) S.tpl.items.push({ label: itemLabelFor(t, S.tpl.items.map(i => i.label)), type: t, values: {} });
     await loadSchema(); const n = autoLinkSites(S.tpl.items);
-    closeModal(); S.tplDirty = true; if (n) toast(`Site ID linked to ${siteItemOf(S.tpl.items).label}, the site this template creates. You can change it.`);
+    closeModal(); S.tplDirty = true; if (n) toast(`Linked ${n} field${n === 1 ? '' : 's'} to the site or LAN interface this template creates. You can change them.`);
   },
   'tpl-autolink': async () => {
     const t = clone(runTpl()); if (!t) return false;
@@ -509,7 +542,7 @@ Object.assign(ACT, {
     await api('POST', '/api/templates', { id: t.id, name: t.name, description: t.description, items: t.items.map(i => ({ label: i.label, type: i.type, values: Object.fromEntries(Object.entries(i.values).filter(([, v]) => v !== '' && v != null)) })) });
     const input = S.trun.input, text = S.trun.csvText, name = S.trun.csvName;
     await loadTemplates(); startRun(t.id); Object.assign(S.trun, { input, csvText: text, csvName: name, check: null });
-    toast(`Linked Site ID on ${n} resource${n === 1 ? '' : 's'} to ${siteItemOf(t.items).label}. Empty Site ID cells in your file now use the link, and new CSV or Excel files leave those columns out.`);
+    toast(`Linked ${n} field${n === 1 ? '' : 's'}. Empty cells for them in your file now use the links, and new CSV or Excel files leave those columns out.`);
   },
   'tpl-open': async el => { if (!S.templates) await loadTemplates(); const t = tplById(el.dataset.id); if (!t) return; S.tpl = clone(t); S.tplDirty = false; S.tplOpen = {}; S.view = 'templates'; },
   'tpl-back': () => { if (S.tplDirty && !window.confirm('Leave without saving your changes to this template?')) return false; S.tpl = null; S.tplDirty = false; },

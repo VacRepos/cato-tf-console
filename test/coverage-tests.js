@@ -110,7 +110,7 @@ t('site and host ID boxes become live lists from Cato', () => {
 });
 
 t('network range: Routed needs a gateway, VLAN a VLAN ID, and settings for other types are not sent', () => {
-  const vals = v => ({ name: 'a', range_type: v, site_id: '1', subnet: '10.0.0.0/24' });
+  const vals = v => ({ interface_index: 'LAN1', name: 'a', range_type: v, site_id: '1', subnet: '10.0.0.0/24' });
   const run = (v, extra) => { const x = { ...vals(v), ...(extra || {}) }; return F.assemble(writeForm('cato_network_range', x), f => x[f.k]); };
   eq(run('Routed').errs, { gateway: 'Required' });
   eq(run('Routed', { gateway: '10.0.0.1' }).errs, {});
@@ -118,6 +118,20 @@ t('network range: Routed needs a gateway, VLAN a VLAN ID, and settings for other
   eq(run('Direct', { gateway: '10.0.0.1', vlan: '5' }).vals, vals('Direct'), 'gateway and VLAN are dropped for Direct');
   const g = writeForm('cato_network_range', {}).find(f => f.k === 'gateway');
   eq([g.req, g.whenNote], [false, 'Required when Range type is Routed']);
+});
+t('network range must say which LAN interface it is on; a link counts', () => {
+  const run = x => F.assemble(writeForm('cato_network_range', x), f => x[f.k]);
+  const base = { name: 'a', range_type: 'Direct', site_id: '1', subnet: '10.0.0.0/24' };
+  eq(Object.keys(run(base).errs), ['interface_id']);
+  eq(run({ ...base, interface_id: '@link:lan' }).errs, {});
+  eq(run({ ...base, interface_index: 'INT_5' }).errs, {});
+});
+t('LAN interface of a LAN type needs local IP and subnet; a LAG member does not', () => {
+  const run = x => F.assemble(writeForm('cato_lan_interface', x), f => x[f.k]);
+  const base = { name: 'L', site_id: '1', interface_id: 'INT_6' };
+  eq(run({ ...base, dest_type: 'LAN' }).errs, { local_ip: 'Required', subnet: 'Required' });
+  eq(run({ ...base, dest_type: 'LAN', local_ip: '10.6.0.1', subnet: '10.6.0.0/24' }).errs, {});
+  eq(run({ ...base, dest_type: 'LAN_LAG_MEMBER' }).errs, {});
 });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

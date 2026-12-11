@@ -2,6 +2,18 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.13 — 2026-12-11
+- LAN interface: a LAN-type interface (LAN, VRRP and LAN, LAG master…) now requires Local IP and Subnet. Cato rejects it with them empty. Those columns are in CSV and Excel files by default.
+- Network range: must say which LAN interface it is on (Interface ID, or Interface index for its port). In a template with one LAN interface, the range links to it automatically, or with one click on the run page.
+- Template runs check ports before planning: a LAN interface on the new site's native LAN port (e.g. LAN1 on an X1500) or two interfaces on the same port are flagged.
+
+## 0.4.12 — 2026-12-11
+- Expand and Full screen now also work on the plan when running a template.
+
+## 0.4.11 — 2026-12-11
+- CSV and Excel files include columns that some rows will need (e.g. a network range's Gateway for Routed and VLAN ID for VLAN) by default. Untick them if you don't need them.
+- If a row needs a column your file doesn't have, the error now says which column to add.
+
 ## 0.4.10 — 2026-12-11
 - Templates that create a site: adding a resource that needs a Site ID links it to that site automatically. For existing templates, the run page offers “Link them to site” in one click.
 - Network range: Routed ranges now require a Gateway (next hop) and VLAN ranges a VLAN ID; settings that don't apply to the chosen range type are hidden and not sent.
