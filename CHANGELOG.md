@@ -2,6 +2,10 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.8 — 2026-12-11
+- Template CSVs: the column picker has one section per resource in the template (e.g. site · Socket site), each grouped the same way as a single resource (Basics, Native range, Site location…), with its own Add all optional / Required only.
+- The column picker now always starts open, and its blocks show an arrow so it's clear they open and close.
+
 ## 0.4.7 — 2026-12-11
 - Templates page: a CSV… button on each template (and Generate CSV… in the template editor) opens the template run with Values from CSV ready, so you can pick columns and generate the CSV straight away.
 

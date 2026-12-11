@@ -132,21 +132,27 @@ async function saveCsvPicks(key, list) {
 }
 function csvPickerHTML(key, cols) {
   const p = csvPicked(key), nReq = cols.filter(x => x.req).length, opt = cols.filter(x => !x.req), nExtra = opt.filter(x => p.has(x.c)).length;
-  const groups = new Map(); for (const x of cols) { const g = x.group || 'Other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(x); }
-  const open = S.csvPickOpen[key] ?? cols.length <= 30;
+  const open = S.csvPickOpen[key] ?? true;
   const chip = x => { const on = x.req || p.has(x.c); return `<label class="cp-chip${x.req ? ' req' : on ? ' on' : ''}"><input type="checkbox"${on ? ' checked' : ''}${x.req ? ' disabled' : ` data-act="csvcol-toggle" data-key="${esc(key)}" data-col="${esc(x.c)}"`}><span class="cp-t"><span class="cp-l">${esc(x.label || x.c)}${x.req ? LOCK_SVG('var(--warn)', true) : ''}</span><code>${esc(x.c)}</code>${x.note ? `<span class="cp-note">${esc(x.note)}</span>` : ''}${x.hint ? `<span class="cp-hint">${esc(x.hint)}</span>` : ''}</span></label>`; };
+  const counts = list => { const r = list.filter(x => x.req).length, o = list.length - r, e = list.filter(x => !x.req && p.has(x.c)).length; return [r ? `${r} required` : '', o ? `${e} of ${o} optional` : ''].filter(Boolean).join(' · '); };
+  const links = (list, sec) => list.some(x => !x.req) ? `<span class="cp-links"><button type="button" class="linkbtn" data-act="csvcol-all" data-key="${esc(key)}"${sec !== undefined ? ` data-sec="${esc(sec)}"` : ''}>Add all optional</button><span aria-hidden="true">|</span><button type="button" class="linkbtn" data-act="csvcol-none" data-key="${esc(key)}"${sec !== undefined ? ` data-sec="${esc(sec)}"` : ''}>Required only</button></span>` : '';
+  // Groups inside a list (Basics, Native range, Location…), as in the form.
+  const groupsHTML = list => { const g = new Map(); for (const x of list) { const n = x.group || 'Other'; if (!g.has(n)) g.set(n, []); g.get(n).push(x); } return [...g].map(([n, l]) => `<div class="cp-group"><div class="cp-gh"><h4>${esc(n)}</h4><span class="muted">${counts(l)}</span></div><div class="cp-grid">${l.map(chip).join('')}</div></div>`).join(''); };
+  // Sections: one per resource of a template, each its own collapsible block.
+  const secs = new Map(); for (const x of cols) { const n = x.section || ''; if (!secs.has(n)) secs.set(n, []); secs.get(n).push(x); }
+  const body = secs.size > 1 || !secs.has('') ? [...secs].map(([n, l]) => !n ? groupsHTML(l) : (() => { const sk = key + '|' + n, so = S.csvPickOpen[sk] ?? true; return `<details class="cp-sec" data-csvpick="${esc(sk)}"${so ? ' open' : ''}><summary><span class="cp-sec-t">${esc(n)}</span><span class="muted">${counts(l)}</span></summary><div class="cp-sec-b">${links(l, n) ? `<div class="cp-tools">${links(l, n)}</div>` : ''}${groupsHTML(l)}</div></details>`; })()).join('') : groupsHTML(cols);
   return `<details class="csvpick" data-csvpick="${esc(key)}"${open ? ' open' : ''}><summary><span class="csv-cols-h">Columns in your CSV</span><span class="cp-count"><b>${nReq + nExtra}</b> column${nReq + nExtra === 1 ? '' : 's'}: ${nReq} required · <span class="cp-x">${nExtra} extra you picked</span></span></summary>
     <div class="cp-body">
-      <div class="cp-tools"><span class="cp-legend"><span>${LOCK_SVG('currentColor')} Required: always included</span><span><i class="cp-box"></i> Optional: tick to add</span></span>${opt.length ? `<span class="cp-links"><button type="button" class="linkbtn" data-act="csvcol-all" data-key="${esc(key)}">Add all optional</button><span aria-hidden="true">|</span><button type="button" class="linkbtn" data-act="csvcol-none" data-key="${esc(key)}">Required only</button></span>` : ''}</div>
-      ${[...groups].map(([g, list]) => { const r = list.filter(x => x.req).length, o = list.length - r, e = list.filter(x => !x.req && p.has(x.c)).length; return `<div class="cp-group"><div class="cp-gh"><h4>${esc(g)}</h4><span class="muted">${[r ? `${r} required` : '', o ? `${e} of ${o} optional` : ''].filter(Boolean).join(' · ')}</span></div><div class="cp-grid">${list.map(chip).join('')}</div></div>`; }).join('')}
+      <div class="cp-tools"><span class="cp-legend"><span>${LOCK_SVG('currentColor')} Required: always included</span><span><i class="cp-box"></i> Optional: tick to add</span></span>${opt.length ? links(cols) : ''}</div>
+      ${body}
     </div></details>`;
 }
 // The CSV file: header of the chosen columns, then two example rows.
 function csvFromCols(cols, first) { return [cols.map(x => x.c).join(','), [first, ...cols.slice(1).map(x => x.ex ?? '')].map(csvEsc).join(',')].join('\n') + '\n'; }
 Object.assign(ACT, {
   'csvcol-toggle': async el => { const k = el.dataset.key, c = el.dataset.col, p = csvPicked(k); if (p.has(c)) p.delete(c); else p.add(c); await saveCsvPicks(k, [...p]); },
-  'csvcol-all': async el => { const k = el.dataset.key, cols = (S.csvPickCols || {})[k] || []; await saveCsvPicks(k, cols.filter(x => !x.req).map(x => x.c)); },
-  'csvcol-none': async el => { await saveCsvPicks(el.dataset.key, []); }
+  'csvcol-all': async el => { const k = el.dataset.key, sec = el.dataset.sec, cols = ((S.csvPickCols || {})[k] || []).filter(x => !x.req && (sec === undefined || (x.section || '') === sec)), p = csvPicked(k); cols.forEach(x => p.add(x.c)); await saveCsvPicks(k, [...p]); },
+  'csvcol-none': async el => { const k = el.dataset.key, sec = el.dataset.sec; if (sec === undefined) return saveCsvPicks(k, []); const drop = new Set(((S.csvPickCols || {})[k] || []).filter(x => (x.section || '') === sec).map(x => x.c)); await saveCsvPicks(k, [...csvPicked(k)].filter(c => !drop.has(c))); }
 });
 document.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.csvpick !== undefined) S.csvPickOpen[e.target.dataset.csvpick] = e.target.open; }, true);
 function csvBoxHTML({ has, name, cols, check, units, genAct, fileAttr, textAttr, textVal, openKey, openVal, note, pickKey }) {
@@ -271,7 +277,7 @@ function runCsvColumns(t) {
     for (const f of fields) {
       if (f.type === 'json' || f.type === 'rows' || f.ph === 'Set by Cato' || isLink(pre[f.k])) continue;
       const has = pre[f.k] !== undefined && pre[f.k] !== '';
-      cols.push({ c: `${it.label}.${f.k}`, label: (f.group ? f.group + ' › ' : '') + f.label, req: f.req && !has, group: `${it.label} (${rname})`, note: f.src === 'state' ? STATE_NOTE : '', hint: has ? 'Template value used when left empty' : '', ex: has ? pre[f.k] : '' });
+      cols.push({ c: `${it.label}.${f.k}`, label: f.label, req: f.req && !has, section: `${it.label} · ${rname}`, group: f.group || 'Basics', note: f.src === 'state' ? STATE_NOTE : '', hint: has ? 'Template value used when left empty' : '', ex: has ? pre[f.k] : '' });
     }
   }
   return cols;
