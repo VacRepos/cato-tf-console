@@ -2,6 +2,9 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.6 — 2026-12-11
+- Ticking a CSV column (or any other button) no longer jumps you back to the top of the page. The console keeps your scroll position and the focused control when it redraws the same page; opening another query or resource still starts at the top.
+
 ## 0.4.5 — 2026-12-11
 - Pick your CSV columns: every Generate CSV (Read queries, single resources in Write, and template runs) now lists the columns as tick boxes. Required columns are always included and locked; tick the optional ones you want. The CSV contains only those, and your choice is remembered for that query, resource or template.
 - Template run CSVs can now include any field of the template, not only the required and prefilled ones.

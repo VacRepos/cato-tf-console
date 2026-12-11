@@ -777,7 +777,33 @@ function historyViewHTML() {
 }
 
 /* ---------- render ---------- */
+// Re-drawing replaces the page's HTML, which would reset every scrolled area to the top.
+// Keep scroll positions (and the focused control) when the same page is drawn again;
+// the form pane starts at the top only when another query or resource is opened.
+function viewKey() { return `${S.view}|${S.mode}|${S.wmode || ''}`; }
+function formKey() { return S.mode === 'write' ? `${S.wmode}|${S.wType || ''}|${(S.trun && S.trun.tplId) || ''}` : String(S.readOp || ''); }
+function scrollSig(e, fk) { return `${e.tagName}.${e.className}|${e.id}|${e.getAttribute('aria-label') || ''}${e.classList.contains('form') ? '|' + fk : ''}`; }
+const SCROLLERS = 'main,section,div,details,pre,textarea,ul,ol,aside,nav';
+function snapScroll(root, fk) {
+  const seen = {}, out = {}, all = root.querySelectorAll(SCROLLERS);
+  for (const e of all) { if (e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth) continue; const g = scrollSig(e, fk), n = seen[g] = (seen[g] || 0) + 1; if (e.scrollTop || e.scrollLeft) out[g + '#' + n] = [e.scrollTop, e.scrollLeft]; }
+  return out;
+}
+function restoreScroll(root, snap, fk) {
+  const seen = {};
+  for (const e of root.querySelectorAll(SCROLLERS)) { if (e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth) continue; const g = scrollSig(e, fk), n = seen[g] = (seen[g] || 0) + 1, v = snap[g + '#' + n]; if (v) { e.scrollTop = v[0]; e.scrollLeft = v[1]; } }
+}
+function focusSig(e) { if (!e || !e.closest || !e.closest('#main') || !e.dataset) return null; const d = e.dataset; return d.act || d.field || d.multi ? JSON.stringify([e.tagName, d.act, d.key, d.col, d.k, d.i, d.field, d.form, d.multi, e.value]) : null; }
 function render() {
+  const same = S._viewKey === viewKey(), m0 = $('main');
+  const snap = same && m0 ? snapScroll(m0, S._formKey) : null, winY = same ? window.scrollY : 0, fsig = same ? focusSig(document.activeElement) : null;
+  renderInner();
+  const m1 = $('main');
+  if (snap && m1) { restoreScroll(m1, snap, formKey()); if (winY) window.scrollTo(0, winY); }
+  if (fsig && m1) { for (const e of m1.querySelectorAll('[data-act],[data-field],[data-multi]')) if (focusSig(e) === fsig) { e.focus({ preventScroll: true }); break; } }
+  S._viewKey = viewKey(); S._formKey = formKey();
+}
+function renderInner() {
   $('ctx').innerHTML = contextBarHTML();
   $('rail').innerHTML = railHTML();
   { const ub = $('updbar'); if (ub) ub.innerHTML = typeof updBarHTML === 'function' ? updBarHTML() : ''; }
