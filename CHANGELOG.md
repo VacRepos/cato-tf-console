@@ -2,6 +2,10 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.4.14 — 2026-12-11
+- Destroying a site (or a deployment with a site) no longer destroys its LAN/WAN interfaces and ranges one by one first. Cato deletes them with the site, and some can't be removed on their own (a socket's native LAN port can't be disabled), which made the destroy fail. Terraform stops tracking them and only the site is deleted. Discarding the plan puts everything back.
+- States: Forget… stops managing a resource here (removed from Terraform), without changing anything in Cato.
+
 ## 0.4.13 — 2026-12-11
 - LAN interface: a LAN-type interface (LAN, VRRP and LAN, LAG master…) now requires Local IP and Subnet. Cato rejects it with them empty. Those columns are in CSV and Excel files by default.
 - Network range: must say which LAN interface it is on (Interface ID, or Interface index for its port). In a template with one LAN interface, the range links to it automatically, or with one click on the run page.

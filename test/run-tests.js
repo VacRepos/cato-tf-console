@@ -160,6 +160,17 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
     assert.strictEqual(a.ok, false); assert.ok(a.kept.includes('cato_socket_site.ok1_site')); assert.ok(!a.kept.some(x => /bad1/.test(x))); assert.ok(a.failed.includes('cato_socket_site.bad1_site'));
     const cfg = JSON.parse(fs.readFileSync(path.join(DATA, 'tf', '12345', 'dep_br_half.tf.json'), 'utf8')); assert.ok(!cfg.resource.cato_socket_site.bad1_site);
   });
+  await t('destroying a site with its children: discard puts everything back', async () => {
+    const before = (await api('POST', '/api/tf/state', { acct: '12345' })).j.groups.find(x => x.file === 'dep_br_one.tf.json').resources.map(r => r.address).sort();
+    const p = (await api('POST', '/api/tf/plan-destroy', { acct: '12345', key: writeKey.id, file: 'dep_br_one.tf.json' })).j; assert.ok(p.ok, p.error || p.output);
+    assert.deepStrictEqual(p.forget, ['cato_static_host.br1_host'], 'the site’s host is removed with the site, not destroyed on its own');
+    assert.ok(!p.addresses.includes('cato_static_host.br1_host'));
+    await api('POST', '/api/tf/discard', { acct: '12345' });
+    const after = (await api('POST', '/api/tf/state', { acct: '12345' })).j.groups.find(x => x.file === 'dep_br_one.tf.json').resources.map(r => r.address).sort();
+    assert.deepStrictEqual(after, before); assert.ok(after.every(a => true));
+    const st = (await api('POST', '/api/tf/state', { acct: '12345' })).j.groups.find(x => x.file === 'dep_br_one.tf.json');
+    assert.ok(st.resources.every(r => r.status !== 'not-in-state'), 'state restored');
+  });
   await t('destroys a whole deployment', async () => {
     for (const f of ['dep_br_one.tf.json', 'dep_br_half.tf.json']) {
       const p = (await api('POST', '/api/tf/plan-destroy', { acct: '12345', key: writeKey.id, file: f })).j; assert.ok(p.ok, p.error);
@@ -176,6 +187,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('  ✓', name
     assert.strictEqual(g.source, 'csv'); assert.strictEqual(g.rows, 2); assert.deepStrictEqual(g.resources.map(r => r.address).sort(), ['cato_socket_site.c1', 'cato_socket_site.c2']);
     const d = (await api('POST', '/api/tf/plan-destroy', { acct: '12345', key: writeKey.id, file: g.file })).j; assert.ok(d.ok);
     assert.ok((await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: d.runId, confirm: 'My Lab' })).j.ok);
+  });
+  await t('Forget stops managing a resource without a Terraform destroy', async () => {
+    const res = [{ type: 'cato_static_host', label: 'keep_me', values: { site_id: '1001', name: 'h', ip: '10.1.1.9' } }];
+    const p = (await api('POST', '/api/tf/plan-run', { acct: '12345', key: writeKey.id, name: 'forget_test', resources: res })).j; assert.ok(p.ok);
+    assert.ok((await api('POST', '/api/tf/apply', { acct: '12345', key: writeKey.id, runId: p.runId, confirm: 'My Lab' })).j.ok);
+    const r = (await api('POST', '/api/tf/forget', { acct: '12345', key: writeKey.id, addresses: ['cato_static_host.keep_me'] })).j; assert.deepStrictEqual(r.removed, ['cato_static_host.keep_me']);
+    const st = (await api('POST', '/api/tf/state', { acct: '12345' })).j;
+    assert.ok(!st.groups.some(g => g.file === 'dep_forget_test.tf.json')); assert.ok(!st.unmanaged.some(u => u.address === 'cato_static_host.keep_me'));
+    const h = (await api('GET', '/api/history')).j; assert.ok(JSON.stringify(h).includes('nothing changed in Cato'));
   });
   await t('update status and settings', async () => {
     const u = (await api('GET', '/api/update')).j; assert.strictEqual(u.current, require('../package.json').version); assert.strictEqual(u.repo.slug, 'VacRepos/cato-tf-console'); assert.strictEqual(u.auto, true);

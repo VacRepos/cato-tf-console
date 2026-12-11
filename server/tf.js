@@ -209,6 +209,26 @@ function planCreate({ account, url, token, type, label, values }) {
   return planDeployment({ account, url, token, name: null, resources: [{ type, label, values }] });
 }
 
+// Resources that live inside a site destroyed in the same run (its interfaces, ranges…): Cato
+// deletes them with the site, and some can't be removed on their own (a socket's native LAN port
+// can't be disabled). Terraform just stops tracking them, and only the site is destroyed.
+const SITE_TYPES = ['cato_socket_site', 'cato_ipsec_site'];
+function childrenOfSites(cfg, sites, among) {
+  const kids = new Set(); let grew = true;
+  const body = a => { const [t, ...r] = a.split('.'); return JSON.stringify(((cfg.resource || {})[t] || {})[r.join('.')] || {}); };
+  while (grew) {
+    grew = false;
+    for (const a of among) {
+      if (sites.includes(a) || kids.has(a)) continue;
+      const v = body(a);
+      if ([...sites, ...kids].some(x => v.includes('${' + x + '.'))) { kids.add(a); grew = true; }
+    }
+  }
+  return [...kids];
+}
+const STATE_BAK = 'terraform.tfstate.forgetbak';
+function restoreForgotten(dir) { const b = path.join(dir, STATE_BAK); if (fs.existsSync(b)) { fs.copyFileSync(b, path.join(dir, 'terraform.tfstate')); fs.unlinkSync(b); } }
+
 // Plan removing one resource (address) or a whole deployment/file (file).
 function planDestroy({ account, url, token, address, file: wantFile }) {
   return withLock(account.id, async () => {
@@ -216,17 +236,43 @@ function planDestroy({ account, url, token, address, file: wantFile }) {
     if (pendingMeta(dir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
     const file = wantFile ? cfgFiles(dir).find(x => x === wantFile) : cfgFiles(dir).find(x => addressesIn(path.join(dir, x)).includes(address));
     if (!file) throw uerr(wantFile ? `${wantFile} isn't in this account's workspace.` : `${address} isn't managed by this console.`);
-    const fp = path.join(dir, file), cfg = readCfg(fp);
-    const targets = wantFile ? addressesOfCfg(cfg) : [address];
+    const fp = path.join(dir, file), cfg = readCfg(fp), all = addressesOfCfg(cfg);
+    let targets = wantFile ? all : [address];
+    const sites = targets.filter(a => SITE_TYPES.includes(a.split('.')[0]));
+    const state = sites.length ? await stateList(dir, token) : [];
+    const forget = sites.length ? childrenOfSites(cfg, sites, all).filter(a => state.includes(a)) : [];
+    targets = [...new Set([...targets, ...childrenOfSites(cfg, sites, all)])];      // a site takes its children along
     writeProvider(dir, account, url);
     fs.copyFileSync(fp, fp + '.removing');
+    if (forget.length) {
+      fs.copyFileSync(path.join(dir, 'terraform.tfstate'), path.join(dir, STATE_BAK));
+      const rm = await run(['state', 'rm', '-no-color', ...forget], dir, token);
+      if (rm.code !== 0) { restoreForgotten(dir); fs.renameSync(fp + '.removing', fp); return { ok: false, step: 'state rm', output: rm.stdout + '\n' + rm.stderr }; }
+    }
     writeCfgOrDelete(fp, withoutAddresses(cfg, targets));
     const runId = crypto.randomBytes(6).toString('hex');
-    const r = await planAndSummarize(dir, token, targets);
-    if (!r.ok) { fs.renameSync(fp + '.removing', fp); clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
+    const r = await planAndSummarize(dir, token, targets.filter(a => !forget.includes(a)));
+    if (!r.ok) { restoreForgotten(dir); fs.renameSync(fp + '.removing', fp); clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
     const label = wantFile ? `deployment ${file.replace(/^(dep|res)_|\.tf\.json$/g, '')} (${targets.length} resource${targets.length === 1 ? '' : 's'})` : address;
-    fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({ runId, kind: 'destroy', addresses: targets, address: label, file, created: new Date().toISOString() }));
-    return { ok: true, runId, kind: 'destroy', addresses: targets, address: label, file, output: r.output, summary: r.summary };
+    fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({ runId, kind: 'destroy', addresses: targets.filter(a => !forget.includes(a)), forget, sites, address: label, file, created: new Date().toISOString() }));
+    return { ok: true, runId, kind: 'destroy', addresses: targets.filter(a => !forget.includes(a)), forget, address: label, file, output: r.output, summary: r.summary };
+  });
+}
+
+// Stop managing resources without changing anything in Cato: out of the state and the config here.
+function forget({ account, token, addresses }) {
+  return withLock(account.id, async () => {
+    const dir = wsDir(account.id);
+    if (pendingMeta(dir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
+    const list = (addresses || []).map(String).filter(a => /^cato_[a-z0-9_]+\.[A-Za-z_][\w-]*$/.test(a));
+    if (!list.length) throw uerr('Nothing to remove.');
+    const state = await stateList(dir, token), inState = list.filter(a => state.includes(a));
+    if (inState.length) { const rm = await run(['state', 'rm', '-no-color', ...inState], dir, token); if (rm.code !== 0) throw uerr('terraform state rm failed:\n' + rm.stdout + rm.stderr); }
+    for (const f of cfgFiles(dir)) {
+      const fp = path.join(dir, f), cfg = readCfg(fp), here = addressesOfCfg(cfg).filter(a => list.includes(a));
+      if (here.length) { writeCfgOrDelete(fp, withoutAddresses(cfg, here)); if (!fs.existsSync(fp)) setDepMeta(dir, f, null); }
+    }
+    return { ok: true, removed: list };
   });
 }
 
@@ -274,7 +320,11 @@ function apply({ account, token, runId }) {
       const pend = readCfg(path.join(dir, 'pending.tf.json'));
       if (inState.length) { writeCfgOrDelete(fp, onlyAddresses(pend, inState)); if (meta.name) setDepMeta(dir, meta.file, { ...(meta.meta || {}), name: meta.name, created: new Date().toISOString() }); }
       try { fs.unlinkSync(path.join(dir, 'pending.tf.json')); } catch (e) { }
+    } else if (meta.forget && meta.forget.length && (meta.sites || []).some(a => inState.includes(a))) {
+      // The site wasn't destroyed: put back what was untracked for it, as if nothing happened to them.
+      restoreForgotten(dir); fs.renameSync(fp + '.removing', fp);
     } else {
+      try { fs.unlinkSync(path.join(dir, STATE_BAK)); } catch (e) { }
       // Anything Terraform could not destroy goes back into the config.
       const backup = readCfg(fp + '.removing'), cur = readCfg(fp) || { resource: {} };
       const keepBack = onlyAddresses(backup, inState);
@@ -291,7 +341,7 @@ function apply({ account, token, runId }) {
 
 function discard({ account }) {
   const dir = wsDir(account.id), meta = pendingMeta(dir);
-  if (meta && meta.kind === 'destroy') { const fp = path.join(dir, meta.file); try { fs.renameSync(fp + '.removing', fp); } catch (e) { } }
+  if (meta && meta.kind === 'destroy') { const fp = path.join(dir, meta.file); try { fs.renameSync(fp + '.removing', fp); } catch (e) { } restoreForgotten(dir); }
   if (meta && meta.kind === 'update') { const fp = path.join(dir, meta.file); try { fs.renameSync(fp + '.editing', fp); } catch (e) { } }
   try { fs.unlinkSync(path.join(dir, 'pending.tf.json')); } catch (e) { }
   clearPlan(dir);
@@ -319,4 +369,4 @@ function stateView({ account }) {
   return { groups, unmanaged, total: st.resources.length, updated: st.updated, pending: pendingMeta(dir), folder: dir };
 }
 
-module.exports = { tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDeployment, planDestroy, planUpdate, resourceConfig, apply, discard, resources, stateView, DEFAULT_PROVIDER_VERSION, LABEL_RE };
+module.exports = { tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDeployment, planDestroy, planUpdate, resourceConfig, apply, discard, forget, resources, stateView, DEFAULT_PROVIDER_VERSION, LABEL_RE };

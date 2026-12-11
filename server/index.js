@@ -162,6 +162,12 @@ route('POST', '/api/tf/plan-destroy', async b => {
   const ctx = resolve(b.acct, b.key, true);
   return tf.planDestroy({ account: ctx.account, url: ctx.url, token: ctx.token, address: b.address, file: b.file });
 });
+route('POST', '/api/tf/forget', async b => {
+  const ctx = resolve(b.acct, b.key, true);
+  const r = await tf.forget({ account: ctx.account, token: ctx.token, addresses: b.addresses });
+  store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Stopped managing ${r.removed.join(', ')}`, result: 'Removed from Terraform; nothing changed in Cato', ok: true });
+  return r;
+});
 route('POST', '/api/tf/config', b => {
   const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.');
   return tf.resourceConfig({ account: a, address: String(b.address || '') });

@@ -65,5 +65,6 @@ if (cmd === 'apply') {
   out(`Apply complete! Resources: ${p.changes.filter(c => c.actions[0] === 'create').length} added, 0 changed, ${p.changes.filter(c => c.actions[0] === 'delete').length} destroyed.`);
   process.exit(0);
 }
+if (cmd === 'state' && args[1] === 'rm') { const rm = args.slice(2).filter(x => !x.startsWith('-')), st = state(); const miss = rm.filter(a => !st.resources.some(r => r.address === a)); if (miss.length) fail(`Error: Invalid target address ${miss[0]}`); st.resources = st.resources.filter(r => !rm.includes(r.address)); saveState(st); rm.forEach(a => out(`Removed ${a}`)); out(`Successfully removed ${rm.length} resource instance(s).`); process.exit(0); }
 if (cmd === 'state' && args[1] === 'list') { out(state().resources.map(r => r.address).join('\n')); process.exit(0); }
 fail('fake terraform: unsupported command ' + args.join(' '));
