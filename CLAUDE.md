@@ -15,6 +15,8 @@ Read docs/PROJECT.md first. It has the decisions, architecture and roadmap.
   - things must fit at 390, 768, 1100 and 1440 px widths
   - plain-English labels and messages
 - **Site IDs are never auto-filled.** CSV/Excel rows that touch an existing site must be confirmed row by row (Check before planning). IDs nobody can know (e.g. a site's LAN interface) may be looked up from names.
+- **Cloud credentials follow the key rules.** AWS/Azure/Google secrets are encrypted with the same master key (server/clouds.js), never returned to the browser, and reach Terraform only as environment variables during a plan or apply; `run()` scrubs them from output. They belong to one Cato account only.
+- **Cloud vSocket modules are vendored in `modules/`** (Cato's Apache-2.0 modules). Never add a step that runs a shell command (`null_resource`/`local-exec`): it breaks on Windows. Update modules/NOTICE.md (commit and changes) when re-vendoring, and keep public/cloud-modules.js in step with the modules' variables (`test/cloud-tests.js` checks it).
 - **No JSON boxes.** Every read and write option must be a form box; `test/coverage-tests.js` enforces it. A new field kind needs a form control, not a JSON fallback.
 - **Before committing:** run `npm test` and check the screens at those widths.
 - **Commit messages:** short summary, then what changed and why.

@@ -2,6 +2,13 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.5.0 — 2026-12-14
+- **Cloud vSocket sites.** Write mode has a new group, Cloud vSocket sites, with Cato's six vSocket modules: AWS (new VPC or existing VPC), Azure (new VNet or existing VNet) and Google Cloud (new VPCs or existing VPCs). Each one creates the Cato site and the vSocket VM in your cloud together, and shows on States as one deployment that you can destroy as a whole.
+- **Cloud credentials per account.** Accounts & keys has a Cloud credentials section under each account for AWS access keys, Azure app registrations (service principals) and Google service account keys. They are encrypted like API keys, never shown again after saving, and only that account can use them. Test checks the sign-in and what the cloud account still needs: the Cato image, key pairs and Elastic IPs (AWS), rights and the Cato image terms (Azure, which you can accept from the console), the Compute Engine API (Google).
+- **Cloud guide** (Setup › Cloud guide): what to set up in each cloud before the first deployment, what the console stores, and what each deployment asks for.
+- The forms check addresses before planning: each IP inside its subnet, subnets inside the VPC/VNet range, AWS's 4 reserved addresses, the zone inside the region.
+- Cato's modules are copied into the console (modules/, Apache 2.0) with one change: the steps that ran shell commands (`sleep`, `aws ec2 reboot-instances`) now run without a shell, so they work on Windows and without the AWS CLI. modules/NOTICE.md lists the changes.
+
 ## 0.4.18 — 2026-12-11
 - Template run from a CSV or Excel file: when a Routed range's gateway is in the site's native range but the range sits on a LAN interface, the button to move it to the native LAN is now right under the error, not only at the top of the page. One click moves it, saves the template and checks your file again.
 

@@ -9,6 +9,8 @@ const store = require('./store');
 const secrets = require('./secrets');
 const cato = require('./cato');
 const tf = require('./tf');
+const clouds = require('./clouds');
+const CM = require('../public/cloud-modules');
 
 const PORT = Number(process.env.CTFC_PORT || 8740);
 const HOST = '127.0.0.1';
@@ -48,7 +50,7 @@ const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' 
 
 route('GET', '/api/state', () => ({
   version: VERSION, dataDir: store.DATA_DIR, secretStore: secrets.method(),
-  accounts: db.accounts(), keys: db.keys().map(publicKey),
+  accounts: db.accounts(), keys: db.keys().map(publicKey), clouds: clouds.all().map(clouds.publicCred),
   settings: { providerVersion: tf.DEFAULT_PROVIDER_VERSION, favCountries: ['US'], ...store.readJSON('settings.json', {}) },
   terraform: tf.tfVersion(), schema: tf.schemaSummary(), regions: cato.REGIONS, catalogSource: cato.CATALOG.source
 }));
@@ -75,8 +77,10 @@ route('DELETE', '/api/accounts/:id', (b, p) => {
   if (fs.existsSync(path.join(ws, 'terraform.tfstate'))) {
     try { const st = JSON.parse(fs.readFileSync(path.join(ws, 'terraform.tfstate'), 'utf8')); if ((st.resources || []).length) throw httpErr(400, 'This account still has resources managed by Terraform here. Destroy them first, or keep the account.'); } catch (e) { if (e.status) throw e; }
   }
+  if (tf.cloudList(id).some(d => d.resources.length)) throw httpErr(400, 'This account still has cloud vSocket sites managed here. Destroy them first under States, or keep the account.');
   db.saveAccounts(list.filter(a => a.id !== id));
   db.saveKeys(db.keys().filter(k => k.acct !== id));
+  clouds.removeAccount(id);
   return { ok: true };
 });
 
@@ -183,6 +187,64 @@ route('POST', '/api/tf/state', b => {
   return tf.stateView({ account: a });
 });
 
+// ---------- cloud credentials (per account) and cloud vSocket deployments ----------
+function credFor(acctId, credId, region) {
+  const c = clouds.get(String(credId || ''));
+  if (!c) throw httpErr(400, 'Pick saved cloud credentials for this account (Accounts & keys › Cloud credentials).');
+  if (c.acct !== String(acctId)) throw httpErr(400, `Credentials “${c.name}” belong to another account.`);
+  if (c.expires && c.expires < TODAY()) throw httpErr(400, `The client secret of “${c.name}” expired on ${c.expires}. Replace it under Accounts & keys.`);
+  const e = clouds.envFor(c, region);
+  return { id: c.id, cloud: c.cloud, name: c.name, env: e.env, hide: e.hide, project: e.project };
+}
+const cloudUsers = c => tf.cloudList(c.acct).filter(d => d.credId === c.id && d.resources.length).map(d => d.name);
+route('POST', '/api/clouds', b => {
+  const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(400, 'Save the account first.');
+  const c = clouds.add(a.id, b);
+  store.appendHistory({ acct: a.id, mode: 'admin', what: `Cloud credentials added: ${c.name} (${CM.CLOUDS[c.cloud].name})`, ok: true });
+  return clouds.publicCred(c);
+});
+route('POST', '/api/clouds/:id/edit', (b, p) => {
+  const c = clouds.update(p.id, b);
+  store.appendHistory({ acct: c.acct, mode: 'admin', what: `Cloud credentials changed: ${c.name}${b.values && Object.keys(b.values).some(k => b.values[k]) ? ' (new values)' : ''}`, ok: true });
+  return clouds.publicCred(c);
+});
+route('DELETE', '/api/clouds/:id', (b, p) => {
+  const c = clouds.get(p.id); if (!c) throw httpErr(404, 'Those credentials are no longer saved.');
+  const used = cloudUsers(c);
+  if (used.length) throw httpErr(400, `Used by ${used.join(', ')}. Destroy ${used.length === 1 ? 'that deployment' : 'those deployments'} under States first, or the console can't change or remove ${used.length === 1 ? 'it' : 'them'} later.`);
+  clouds.remove(p.id);
+  store.appendHistory({ acct: c.acct, mode: 'admin', what: `Cloud credentials removed: ${c.name}`, ok: true });
+  return { ok: true };
+});
+route('POST', '/api/clouds/:id/test', async (b, p) => {
+  const c = clouds.get(p.id); if (!c) throw httpErr(404, 'Those credentials are no longer saved.');
+  const region = b.region && (CM.REGIONS[c.cloud] || []).some(([r]) => r === b.region) ? b.region : undefined;
+  const r = await clouds.test(p.id, region);
+  store.appendHistory({ acct: c.acct, mode: 'admin', what: `Tested cloud credentials ${c.name}`, result: r.message, ok: r.ok });
+  return r;
+});
+route('POST', '/api/clouds/:id/azure-terms', async (b, p) => {
+  const c = clouds.get(p.id); if (!c || c.cloud !== 'azure') throw httpErr(404, 'Those Azure credentials are no longer saved.');
+  await clouds.acceptAzureTerms(c);
+  store.appendHistory({ acct: c.acct, mode: 'admin', what: `Accepted the Cato vSocket image terms in Azure (${c.name})`, ok: true });
+  return clouds.test(p.id);
+});
+route('POST', '/api/cloud/plan', async b => {
+  const ctx = resolve(b.acct, b.key, true), mod = CM.MODULES[b.module];
+  if (!mod) throw httpErr(400, 'Unknown cloud module.');
+  const cred = credFor(ctx.account.id, b.cred, CM.regionOf(b.module, b.values || {}));
+  const r = await tf.planCloud({ account: ctx.account, url: ctx.url, token: ctx.token, name: String(b.name || ''), modId: b.module, values: b.values || {}, cred });
+  if (r.ok) clouds.touch(cred.id, { lastUsed: new Date().toISOString() });
+  else store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan ${mod.title}: ${b.name}`, result: `Failed at ${r.step}`, ok: false });
+  return r;
+});
+route('POST', '/api/cloud/plan-destroy', async b => {
+  const ctx = resolve(b.acct, b.key, true), d = tf.cloudList(ctx.account.id).find(x => x.name === b.name);
+  if (!d) throw httpErr(404, `There is no cloud deployment called ${b.name} in this account.`);
+  const cred = credFor(ctx.account.id, b.cred || d.credId, d.region);
+  return tf.planCloudDestroy({ account: ctx.account, url: ctx.url, token: ctx.token, name: d.name, cred });
+});
+
 // Templates: shared by all accounts. Each item is one Terraform resource with prefilled values.
 const TPL_ID = /^[a-z0-9]{6,24}$/;
 function cleanTemplate(t) {
@@ -215,8 +277,19 @@ route('DELETE', '/api/templates/:id', (b, p) => {
 route('POST', '/api/tf/apply', async b => {
   const ctx = resolve(b.acct, b.key, true);
   if (ctx.account.env === 'PROD' && String(b.confirm || '').trim() !== ctx.account.name) throw httpErr(400, `Type the account name "${ctx.account.name}" to apply to Production.`);
-  const r = await tf.apply({ account: ctx.account, token: ctx.token, runId: b.runId });
+  const pend = tf.pendingFor(ctx.account), cm = pend && pend.cloud ? (tf.cloudList(ctx.account.id).find(d => d.name === pend.cloud) || {}) : null;
+  const cred = cm ? credFor(ctx.account.id, pend.credId || cm.credId, cm.region) : undefined;
+  const r = await tf.apply({ account: ctx.account, token: ctx.token, runId: b.runId, cred });
   touchKey(ctx.key.id, { lastUsed: new Date().toISOString() });
+  // Cato's AWS module reboots a new vSocket once, about 15 seconds after it starts.
+  if (cm && r.ok && r.kind === 'create' && r.cloudType === 'aws' && r.instances.length) {
+    await new Promise(ok => setTimeout(ok, Number(process.env.CTFC_REBOOT_WAIT_MS || 15000)));
+    const c = clouds.get(cred.id);
+    for (const id of r.instances) {
+      try { await clouds.rebootAws(c, r.region, id); r.output += `\nRebooted ${id} once, as Cato's module does after creating the vSocket.`; }
+      catch (e) { r.output += `\nCouldn't reboot ${id} (${e.message}). Reboot it once in the EC2 console so the vSocket picks up all three network interfaces.`; r.rebootFailed = true; }
+    }
+  }
   store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `${r.kind === 'destroy' ? 'Destroy' : r.kind === 'update' ? 'Update' : 'Create'} ${r.address}`, result: r.ok ? 'Applied' : `Apply failed${r.kept && r.kept.length ? ` (${r.kept.length} kept in state)` : ''}`, ok: r.ok });
   return r;
 });

@@ -168,6 +168,7 @@ function accountsViewHTML() {
     <div class="kcards">${sorted.map(keyCardHTML).join('') || `<div class="callout"><b>No keys saved for ${esc(a.name)} yet.</b><p>In the CMA go to Administration → API Management → API Keys → New. Pick View for a read-only key or Edit for a write key.</p></div>`}</div>
     ${parentKeys.length ? `<p class="tagline" style="margin-top:10px">Keys saved on ${esc(parent.name)} can also be used here (${parentKeys.map(k => esc(k.label)).join(', ')}).</p>` : ''}
     <div class="btn-row"><button class="btn" data-act="add-key" data-id="${a.id}">+ Add a key to ${esc(a.name)}</button></div>
+    ${typeof cloudCredsHTML === 'function' ? cloudCredsHTML(a) : ''}
   </div></div></div>`;
 }
 function onboardHTML() {
@@ -657,9 +658,10 @@ function suggestLabel() { const n = S.wvalues.name; return n ? String(n).toLower
 function writeCatalogHTML() {
   const q = S.wsearch.trim().toLowerCase();
   const items = Object.keys(S.schema.resources).sort().map(t => ({ t, ...wInfo(t) })).filter(x => !q || (x.t + ' ' + x.name + ' ' + x.group).toLowerCase().includes(q));
-  if (!items.length) return `<p class="muted">Nothing matches.</p>`;
+  const cloud = typeof cloudCatalogHTML === 'function' ? cloudCatalogHTML(q) : '';
+  if (!items.length) return cloud || `<p class="muted">Nothing matches.</p>`;
   const groups = {}; items.forEach(x => (groups[x.group] = groups[x.group] || []).push(x));
-  return Object.keys(groups).sort().map(g => { const its = groups[g], open = q || (S.openCats['w:' + g] ?? its.some(x => x.t === S.wType));
+  return cloud + Object.keys(groups).sort().map(g => { const its = groups[g], open = q || (S.openCats['w:' + g] ?? its.some(x => x.t === S.wType));
     return `<div class="cat-group"><button class="cat-toggle" data-act="cat-toggle" data-v="w:${esc(g)}" aria-expanded="${!!open}"><span>${esc(g)}</span><span class="n">${its.length}</span></button>${open ? its.map(x => `<button class="cat-item" data-act="write-type" data-id="${x.t}" aria-current="${S.wType === x.t}" title="${esc(x.t)}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${esc(x.t)}</span></button>`).join('') : ''}</div>`; }).join('');
 }
 function planLinesHTML(text) {
@@ -672,8 +674,8 @@ function writeOutputHTML() {
   if (S.wErr) body += `<div class="errbox">${esc(S.wErr)}</div>`;
   if (ap) {
     const n = (ap.addresses || [ap.address]).length, kept = (ap.kept || []).length;
-    const okMsg = ap.kind === 'update' ? `Updated ${esc(ap.address)}.` : ap.kind === 'destroy' ? `Destroyed ${esc(ap.address)}.` : n > 1 ? `Created ${n} resources.` : `Created ${esc(ap.address)}.`;
-    const badMsg = ap.kind === 'update' ? `Update failed for ${esc(ap.address)}. Your new settings are kept in the config, so running the plan again retries them.` : ap.kind === 'destroy' ? `Destroy failed for ${esc(ap.address)}. ${kept ? `${kept} resource${kept === 1 ? ' is' : 's are'} still in state and stay managed here.` : ''}` : n > 1 ? `Apply failed. ${kept ? `${kept} of ${n} resources were created and stay managed here (see States). The rest were not kept.` : 'Nothing was created.'}` : `Apply failed for ${esc(ap.address)}. ${ap.inState ? 'Part of it exists in state, so it stays managed here.' : 'Nothing was kept.'}`;
+    const okMsg = ap.cloud ? (ap.kind === 'destroy' ? `Destroyed ${esc(ap.address)}: the VM, its network and the Cato site.` : `Deployed ${esc(ap.address)}. The vSocket VM is starting; it shows as connected in the CMA after a few minutes.${ap.rebootFailed ? ' <b>Reboot it once in the cloud console</b> (see the output).' : ''}`) : ap.kind === 'update' ? `Updated ${esc(ap.address)}.` : ap.kind === 'destroy' ? `Destroyed ${esc(ap.address)}.` : n > 1 ? `Created ${n} resources.` : `Created ${esc(ap.address)}.`;
+    const badMsg = ap.cloud ? `${ap.kind === 'destroy' ? 'Destroy' : 'Deploy'} failed for ${esc(ap.address)}. ${kept ? `${kept} resource${kept === 1 ? ' is' : 's are'} in its state and stay${kept === 1 ? 's' : ''} managed here: fix the cause, then destroy it on States and deploy again.` : 'Nothing was kept.'}` : ap.kind === 'update' ? `Update failed for ${esc(ap.address)}. Your new settings are kept in the config, so running the plan again retries them.` : ap.kind === 'destroy' ? `Destroy failed for ${esc(ap.address)}. ${kept ? `${kept} resource${kept === 1 ? ' is' : 's are'} still in state and stay managed here.` : ''}` : n > 1 ? `Apply failed. ${kept ? `${kept} of ${n} resources were created and stay managed here (see States). The rest were not kept.` : 'Nothing was created.'}` : `Apply failed for ${esc(ap.address)}. ${ap.inState ? 'Part of it exists in state, so it stays managed here.' : 'Nothing was kept.'}`;
     body += `<div class="${ap.ok ? 'applied' : 'errbox'}">${ap.ok ? okMsg : badMsg} <button class="linkbtn" data-act="view" data-v="states">Open States</button></div><details${ap.ok ? '' : ' open'}><summary>Terraform output</summary><pre class="log">${esc(ap.output)}</pre></details>`;
   }
   if (p && !ap && p.forget && p.forget.length) body += `<div class="callout"><b>Removed together with the site:</b><p class="mono">${p.forget.map(esc).join('<br>')}</p><p>These are part of the site, so Cato deletes them when the site is deleted. Terraform stops tracking them instead of removing them one by one, which some ports (like a socket's native LAN) don't allow.</p></div>`;
@@ -707,6 +709,7 @@ function writeViewHTML() {
   if (!canWrite()) return `<div class="page"><div class="locked"><b>Writing is locked for this key.</b><p>Pick a write (Edit) key for ${esc(acct(S.acct).name)} to plan changes.</p><button class="btn" data-act="ctx">Change key</button></div></div>`;
   if (S.wmode === 'template') return `<div class="run">${templateRunHTML()}</div>`;
   if (!S.wType) S.wType = Object.keys(S.schema.resources).sort().find(x => x === 'cato_socket_site') || Object.keys(S.schema.resources).sort()[0];
+  if (typeof cloudWriteHTML === 'function' && String(S.wType).startsWith('cloud:') && !S.wEdit) return cloudWriteHTML();
   wantLookups();
   const type = S.wType, info = wInfo(type), fields = writeFields(type), errs = S.wErrs || {};
   const req = fields.filter(f => f.req), opt = fields.filter(f => !f.req);
@@ -760,6 +763,7 @@ function approveModal() {
   return `<div class="modal-h"><h2>Apply this plan?</h2><button class="btn ghost sm" data-act="m-close">Close</button></div>
   <div class="modal-b"><div class="confirm-banner"><span>WRITE · CHANGES GO LIVE</span><b>${esc(a.name)}</b><span class="cb-line"><span class="cb-env env-${a.env}">${ENV_LABEL[a.env]}</span><span class="mono">Account ${esc(a.id)}</span>${keyChip(keyOf(S.key))}</span></div>
   <p class="m0">${p.kind === 'update' ? `Terraform will <b>${c.replace ? 'replace (destroy and recreate)' : 'update'} ${esc(p.address)}</b>` : p.kind === 'destroy' ? `Terraform will <b>destroy ${esc(p.address)}</b>` : (p.addresses || []).length > 1 ? `Terraform will create <b>${p.addresses.length} resources</b>` : `Terraform will create <b>${esc(p.address)}</b>`}${(p.summary && p.summary.unexpected.length) ? ', plus the other changes listed in the plan' : ''}. This changes the live account.</p>
+  ${p.cloud ? `<p class="tagline">${p.kind === 'destroy' ? 'This also deletes the VM and the network it created in your cloud account.' : 'This also creates the VM and its network in your cloud account, which your cloud provider bills.'}</p>` : ''}
   ${prod ? `<div class="field"><label for="confirmName">This is a Production account. Type <b>${esc(a.name)}</b> to confirm.</label><input id="confirmName" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(a.name)}"></div>` : ''}</div>
   <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn danger" id="applyBtn" data-act="m-apply"${prod ? ' disabled' : ''}>Apply to ${esc(a.name)}</button></div>`;
 }
@@ -786,6 +790,7 @@ function setupViewHTML() {
       <div class="inline"><input id="pver" value="${esc(st.settings.providerVersion || '')}" aria-label="Provider version constraint"><button class="btn sm" data-act="save-pver">Save version</button><button class="btn sm primary" data-act="fetch-schema"${!t.found || S.wbusy ? ' disabled' : ''}>${S.wbusy ? 'Loading…' : sch ? 'Reload schema' : 'Load schema'}</button></div>
       <span class="tagline">Version constraint for the provider. Reloading picks the newest version that matches.</span>${S.setupLog ? `<pre class="log">${esc(S.setupLog)}</pre>` : ''}</div></div>
     ${typeof updSetupRowHTML === 'function' ? updSetupRowHTML() : ''}
+    <div class="row"><b>Cloud vSocket sites</b><div><span>Deploy vSockets in AWS, Azure or Google Cloud from Write mode with Cato's modules. Each cloud needs some setup in its own account first, and credentials saved per Cato account.</span><div class="inline"><button class="btn sm" data-act="view" data-v="guide">Open the cloud guide</button></div></div></div>
     <div class="row"><b>Read catalog</b><div>${okp(true)}<span>${S.catalog ? S.catalog.ops.length : '…'} queries from ${esc(st.catalogSource)}</span></div></div>
     <div class="row"><b>Your public IP</b><div><button class="btn sm" data-act="check-ip">Check my public IP</button>${S.publicIp ? `<span class="mono">${esc(S.publicIp)}</span><span class="tagline">If a key has an IP allowlist, this address (as seen by Cato) must be on it. With the Cato client connected, this is your Cato egress IP.</span>` : ''}</div></div>
   </div></div>`;
@@ -835,6 +840,7 @@ function renderInner() {
   if (S.view === 'accounts') m.innerHTML = accountsViewHTML();
   else if (S.view === 'history') m.innerHTML = historyViewHTML();
   else if (S.view === 'setup') m.innerHTML = setupViewHTML();
+  else if (S.view === 'guide') m.innerHTML = typeof cloudGuideHTML === 'function' ? cloudGuideHTML() : setupViewHTML();
   else if (S.view === 'templates') m.innerHTML = templatesViewHTML();
   else if (S.view === 'states') m.innerHTML = accounts().length ? statesViewHTML() : onboardHTML();
   else if (!accounts().length) m.innerHTML = onboardHTML();

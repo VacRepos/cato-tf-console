@@ -75,6 +75,7 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
 - **Templates.** Pick resources with check boxes, prefill the values that stay the same, and link ID fields to another resource in the same template (e.g. a static host on the site the template creates). Shared by all accounts.
 - **Template runs.** Run a template from Write mode by hand, or once per CSV row (Generate CSV gives the columns). Everything is planned and applied together as one deployment.
 - **States.** Everything in each account's Terraform state, grouped by deployment, with Cato IDs. Edit a resource's settings, destroy one resource or a whole deployment.
+- **Cloud vSocket sites.** Deploy a vSocket in AWS, Azure or Google Cloud (a new network or an existing one) with Cato's own vSocket modules. Each Cato account has its own **cloud credentials** under Accounts & keys, encrypted like API keys, with a Test that checks sign-in and what the cloud account still needs (the Cato image, key pairs, Elastic IPs, Azure image terms). The deployment shows on States as one item; destroying it removes the VM, its network and the Cato site. **Setup › Cloud guide** lists what to set up in each cloud first.
 - **History** of every query, change and key update.
 
 ### Not in this version yet
@@ -91,6 +92,7 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
   - **macOS:** the login Keychain
   - **Linux:** a 0600 file in the data folder
 - **Only unlocked while in use.** A key is decrypted in memory only for one API call or Terraform run, and is passed to Terraform as an environment variable.
+- **Cloud credentials are kept the same way.** AWS keys, Azure client secrets and Google service account keys are encrypted with the same master key, only their last 4 characters (and the project or account they belong to) are shown, and they reach Terraform only as environment variables (`AWS_*`, `ARM_*`, `GOOGLE_CREDENTIALS`) during a plan or apply. Terraform's output is scrubbed of them.
 - **No key left in plan files.** Terraform writes variable values into saved plan files, so plans are deleted after apply or discard, and on every startup.
 - **Locked to this computer and this tab.** The server listens on 127.0.0.1 only. It rejects requests from other websites (it checks the Host header and requires a per-session token).
 
@@ -99,7 +101,7 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
 - Windows: `%LOCALAPPDATA%\CatoTFConsole`
 - macOS / Linux: `~/.cato-tf-console`
 
-That folder holds your accounts, encrypted keys, history, and each account's Terraform workspace and **state** (`tf\<accountId>\terraform.tfstate`). Back it up. If you lose the state, Terraform no longer knows what it created.
+That folder holds your accounts, encrypted keys and cloud credentials, history, and each account's Terraform workspace and **state** (`tf\<accountId>\terraform.tfstate`). Each cloud vSocket site has its own workspace and state in `tf\<accountId>\cloud\<name>`, with its own copy of Cato's module. Note that Terraform state can hold values the cloud returns (for example the VM admin password Cato's Azure module generates), so protect this folder like the keys. Back it up. If you lose the state, Terraform no longer knows what it created.
 
 To use a different folder, set the `CTFC_DATA_DIR` environment variable before starting.
 
@@ -128,4 +130,4 @@ To use a different folder, set the `CTFC_DATA_DIR` environment variable before s
 
 ## Tests
 
-`npm test` runs 27 end-to-end tests against a stand-in Cato API and a stand-in Terraform (in `test/`). No network access is needed.
+`npm test` runs the tests against a stand-in Cato API, stand-in AWS/Azure/Google APIs and a stand-in Terraform (in `test/`). No network access is needed.

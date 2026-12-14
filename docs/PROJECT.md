@@ -31,10 +31,14 @@ server/
   store.js     JSON files in %LOCALAPPDATA%\CatoTFConsole (or ~/.cato-tf-console)
   secrets.js   AES-256-GCM key encryption, master key protected by DPAPI / Keychain
   cato.js      GraphQL client, catalog-only queries, key test (accountSnapshot.id)
-  tf.js        Terraform runner: one workspace per account, res_<name>.tf.json per resource
+  tf.js        Terraform runner: one workspace per account, res_<name>.tf.json per resource;
+               cloud vSocket deployments in <account>/cloud/<name>
+  clouds.js    cloud credentials (AWS/Azure/Google), their tests, the AWS reboot step
 catalog/read.json   163 queries generated from catocli 3.3.0 (PyPI)
 catalog/inputs.json every GraphQL input type and enum the queries use (catalog/build_inputs.py)
-test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm test)
+modules/       Cato's vSocket Terraform modules (vendored, see modules/NOTICE.md)
+public/cloud-modules.js  the cloud module forms and their checks (browser + server)
+test/          stand-in Cato API, stand-in AWS/Azure/Google APIs and stand-in Terraform (npm test)
 ```
 - **Write flow:** write `pending.tf.json` → `terraform plan -out` → show the plan and flag any change you didn't ask for → apply → keep the resource as `res_<name>.tf.json`.
 - **Plan files are deleted after apply or discard, and on startup,** because they hold variable values, including the key.
@@ -59,6 +63,12 @@ test/          stand-in Cato API + stand-in Terraform, 27 end-to-end tests (npm 
 - **0.3.0:** installers built but PARKED (not published): managed devices would block unsigned installers, and signing with the Reaper Apple Developer ID would show that name as developer. Keep ZIP/Git installs. Revisit if Cato provides signing certs. Details: Windows: Inno Setup, per-user install in %LOCALAPPDATA%\Programs, bundled Node in runtime\, shortcut runs `Cato TF Console.cmd` (server window). macOS: .app with a small C launcher + universal Node; runs the console from a copy in ~/Library/Application Support/Cato TF Console/app so updates never modify the signed bundle; runs in the background (Stop button). Built by .github/workflows/release.yml on v* tags; mac signing/notarization via secrets (Apple Developer ID from the Reaper account). In-app Terraform download (server/terraform-install.js). Windows signing still open.
 - **0.4.0 (done):** no JSON boxes anywhere. catalog/inputs.json (built by catalog/build_inputs.py from catocli models) holds every GraphQL input type; fields.js readBlock() turns a query's arguments into a provider-style block so read and write share one form engine. Lists of objects are "rows" fields (keys `list[i].field`, count `list#n`), maps of objects are rows with a Key box, *RefInput site/country/user/DHCP relay become live entityLookup pickers sent as {by, input}, other refs show "Find by" (filled with ID when the group is used) + "ID or name". Write site_id/host_id and rule site/host/user/interface ids are live pickers. test/coverage-tests.js fails if any read or write field (real provider 0.0.98 schema in test/fixtures) is a JSON box.
 - **0.4.1–0.4.9 (done):** Expand/full screen results, Copy all, edit key permission, CSV column picker everywhere (per-resource sections for templates), scroll kept on redraw, Excel with dropdowns (public/xlsx.js: zip writer/reader, no deps; Rows/Help/hidden Lists sheets, named ranges, data validation) and .xlsx upload, ID lookup by name (sites as "Name (ID)", a site's LAN interface by name), "Check before planning" per-row confirmation for rows that touch existing sites (decision: site IDs are never auto-filled, the user confirms each row).
+- **0.4.10–0.4.18 (done):** template auto-links (Site ID, a range on the site's native LAN by default), LAN interface/range/port/gateway checks before planning, destroying a site state-rm's its children, Forget… on States, collapsible menu and list column.
+- **0.5.0 (done): cloud vSocket sites.**
+  - Cloud credentials per Cato account (`clouds.json`, server/clouds.js): AWS access key (+ optional session token), Azure service principal (tenant, subscription, client ID, secret, expiry), Google service account key JSON. Encrypted like keys. Test: AWS STS GetCallerIdentity + EC2 DescribeImages (VSOCKET_AWS in aws-marketplace), DescribeKeyPairs, DescribeAddresses + Service Quotas L-0263D0A3 (SigV4 with Node crypto, checked against AWS's get-vanilla vector); Azure token + subscription + Microsoft.Authorization/permissions + Marketplace terms (accept from the console); Google JWT (RS256) + Compute project + Cato image.
+  - Six modules (public/cloud-modules.js spec, shared by browser and server): aws-vpc, aws, azure-vnet, azure, gcp-vpc, gcp. Vendored in modules/ with shell steps removed (AWS reboot is done by the console via EC2 RebootInstances after apply; sleeps became time_sleep).
+  - Each deployment is its own workspace `tf/<acct>/cloud/<name>` (main.tf.json with the Cato + cloud provider and `module "vsocket"`, a copy of the module, cloud.json meta, its own state). Same one-pending-plan-per-account flow; pending.json in the account folder carries `cloud` and `credId`. Azure runs with `-parallelism=1`. Destroy plans `-destroy` and removes the workspace when the state is empty. Credentials in use, and accounts with cloud sites, can't be removed.
+  - Not verified against real clouds or real Terraform yet (the sandbox can't reach the registry): first lab run in AWS is the real test.
 - **Next:**
   - auto-update of the catalog and provider
 - **Later:**

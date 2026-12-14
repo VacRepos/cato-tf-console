@@ -38,11 +38,15 @@ function tfVersion() {
 function wsDir(acctId) { const d = store.file(path.join('tf', String(acctId))); fs.mkdirSync(d, { recursive: true }); return d; }
 function cacheDir() { const d = store.file('plugin-cache'); fs.mkdirSync(d, { recursive: true }); return d; }
 
-function run(args, cwd, token, timeoutMs = 15 * 60 * 1000) {
+// extra: { env, hide } for cloud deployments: the cloud's credentials as environment variables
+// (a null value removes a variable) and the secret values to scrub from Terraform's output.
+function run(args, cwd, token, timeoutMs = 15 * 60 * 1000, extra) {
   return new Promise(resolve => {
     const t0 = Date.now();
     const env = { ...process.env, TF_IN_AUTOMATION: '1', TF_INPUT: '0', CHECKPOINT_DISABLE: '1', TF_PLUGIN_CACHE_DIR: cacheDir() };
     if (token) env.TF_VAR_cato_token = token;
+    for (const [k, v] of Object.entries((extra && extra.env) || {})) { if (v === null || v === undefined) delete env[k]; else env[k] = String(v); }
+    const hide = [token, ...((extra && extra.hide) || [])].filter(x => x && String(x).length >= 6);
     let out = '', err = '';
     let child;
     try { child = spawn(terraformPath(), args, { cwd, env, windowsHide: true }); }
@@ -53,7 +57,7 @@ function run(args, cwd, token, timeoutMs = 15 * 60 * 1000) {
     child.on('error', e => { err += e.message; });
     child.on('close', code => {
       clearTimeout(timer);
-      const scrub = s => token ? s.split(token).join('***') : s;
+      const scrub = s => hide.reduce((o, h) => o.split(h).join('***'), s);
       resolve({ code, stdout: scrub(out), stderr: scrub(err), ms: Date.now() - t0 });
     });
   });
@@ -66,15 +70,15 @@ function providerAttrNames() {
   return { url: pick(['baseurl', 'base_url', 'endpoint'], 'baseurl'), token: pick(['token', 'api_key', 'apikey'], 'token'), account: pick(['account_id', 'accountid'], 'account_id') };
 }
 
-function writeProvider(dir, account, url) {
+function providerCfg(account, url) {
   const s = settings(), n = providerAttrNames();
-  const cfg = {
+  return {
     terraform: { required_providers: { cato: { source: PROVIDER_SOURCE, version: s.providerVersion || DEFAULT_PROVIDER_VERSION } } },
     variable: { cato_token: { type: 'string', sensitive: true } },
     provider: { cato: { [n.url]: url, [n.token]: '${var.cato_token}', [n.account]: String(account.id) } }
   };
-  fs.writeFileSync(path.join(dir, '_provider.tf.json'), JSON.stringify(cfg, null, 2));
 }
+function writeProvider(dir, account, url) { fs.writeFileSync(path.join(dir, '_provider.tf.json'), JSON.stringify(providerCfg(account, url), null, 2)); }
 
 async function ensureInit(dir, token, force) {
   const ready = fs.existsSync(path.join(dir, '.terraform')) && fs.existsSync(path.join(dir, '.terraform.lock.hcl'));
@@ -137,7 +141,7 @@ function readState(dir) {
     if (r.mode !== 'managed') continue;
     for (const inst of r.instances || []) {
       const a = inst.attributes || {};
-      out.push({ address: `${r.type}.${r.name}${inst.index_key !== undefined ? `[${JSON.stringify(inst.index_key)}]` : ''}`, type: r.type, label: r.name, id: a.id != null ? String(a.id) : '', name: a.name != null ? String(a.name) : '', tainted: inst.status === 'tainted' });
+      out.push({ address: `${r.module ? r.module + '.' : ''}${r.type}.${r.name}${inst.index_key !== undefined ? `[${JSON.stringify(inst.index_key)}]` : ''}`, module: r.module || null, type: r.type, label: r.name, id: a.id != null ? String(a.id) : '', name: a.name != null ? String(a.name) : '', tainted: inst.status === 'tainted' });
     }
   }
   return { resources: out, serial: j ? j.serial : null, updated: fs.existsSync(path.join(dir, 'terraform.tfstate')) ? fs.statSync(path.join(dir, 'terraform.tfstate')).mtime.toISOString() : null };
@@ -305,10 +309,98 @@ function planUpdate({ account, url, token, address, values }) {
   });
 }
 
-function apply({ account, token, runId }) {
+/* ---------- cloud vSocket deployments ---------- */
+// Each one is its own Terraform workspace under <account>/cloud/<name>: Cato's vSocket module
+// (copied from modules/, so later console updates never change a deployed site), the Cato
+// provider and the cloud's provider. The cloud credentials reach Terraform only as environment
+// variables. Plans and applies go through the same one-plan-at-a-time flow as everything else.
+const CM = require('../public/cloud-modules');
+const MODULES_DIR = path.join(APP_ROOT, 'modules');
+function cloudRoot(acctId) { return path.join(wsDir(acctId), 'cloud'); }
+function cloudDir(acctId, name) { return path.join(cloudRoot(acctId), name); }
+function cloudMeta(dir) { return readCfg(path.join(dir, 'cloud.json')); }
+function cloudNames(acctId) { const r = cloudRoot(acctId); return fs.existsSync(r) ? fs.readdirSync(r).filter(n => LABEL_RE.test(n) && fs.existsSync(path.join(r, n, 'cloud.json'))) : []; }
+function cloudList(acctId) {
+  return cloudNames(acctId).map(name => { const dir = cloudDir(acctId, name), m = cloudMeta(dir) || {}, st = readState(dir); return { name, ...m, resources: st.resources, updated: st.updated }; });
+}
+const CLOUD_TAGS = { aws: 'tags', azure: 'tags', gcp: 'labels' };
+function cloudConfig({ account, url, modId, inputs, region, project, name }) {
+  const mod = CM.MODULES[modId], cl = CM.CLOUDS[mod.cloud], cfg = providerCfg(account, url);
+  cfg.terraform.required_providers[cl.tf] = { source: cl.source, version: cl.version };
+  if (mod.cloud !== 'aws') cfg.terraform.required_providers.time = { source: 'hashicorp/time', version: '>= 0.9.0' };
+  if (mod.cloud === 'azure') cfg.terraform.required_providers.random = { source: 'hashicorp/random', version: '>= 3.0.0' };
+  cfg.provider[cl.tf] = mod.cloud === 'aws' ? { region } : mod.cloud === 'azure' ? { features: {} } : { project, region, zone: inputs.zone };
+  const tagKey = CLOUD_TAGS[mod.cloud], tags = mod.cloud === 'gcp' ? { 'created-by': 'cato-tf-console', deployment: name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 63) } : { CreatedBy: 'Cato TF Console', CatoTfDeployment: name };
+  cfg.module = { vsocket: { source: `./modules/${mod.root}`, ...inputs, [tagKey]: tags } };
+  return cfg;
+}
+function cloudArgs(mod) { return mod && mod.parallelism ? [`-parallelism=${mod.parallelism}`] : []; }
+async function cloudPlanIn(dir, token, extra, destroy, mod) {
+  const init = await run(['init', '-input=false', '-no-color'], dir, token, 30 * 60 * 1000, extra);
+  if (init.code !== 0) return { ok: false, step: 'init', output: init.stdout + init.stderr };
+  const plan = await run(['plan', '-input=false', '-no-color', ...(destroy ? ['-destroy'] : []), ...cloudArgs(mod), '-out=pending.tfplan'], dir, token, 30 * 60 * 1000, extra);
+  if (plan.code !== 0) return { ok: false, step: 'plan', output: plan.stdout + plan.stderr };
+  const show = await run(['show', '-json', 'pending.tfplan'], dir, token, 120000, extra);
+  let summary = null, addresses = [];
+  try { const j = JSON.parse(show.stdout), want = destroy ? 'delete' : 'create'; addresses = (j.resource_changes || []).filter(rc => rc.change.actions.includes(want)).map(rc => rc.address); summary = summarize(j, addresses); } catch (e) { }
+  return { ok: true, output: plan.stdout, summary, addresses };
+}
+// Plan a new cloud deployment. cred: { id, cloud, env, hide, project } from the server's credential store.
+function planCloud({ account, url, token, name, modId, values, cred }) {
+  return withLock(account.id, async () => {
+    const mod = CM.MODULES[modId]; if (!mod) throw uerr('Unknown cloud module.');
+    if (!LABEL_RE.test(name || '')) throw uerr('The deployment name must start with a letter or underscore and use only letters, numbers, _ and -.');
+    if (!cred || cred.cloud !== mod.cloud) throw uerr(`Pick ${CM.CLOUDS[mod.cloud].name} credentials for this deployment.`);
+    const adir = wsDir(account.id);
+    if (pendingMeta(adir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
+    const dir = cloudDir(account.id, name);
+    if (fs.existsSync(dir)) throw uerr(`A cloud deployment called ${name} already exists in this account. Pick another name.`);
+    const { inputs, errs } = CM.buildInputs(modId, values || {}, { name, cred: { project: cred.project } });
+    if (Object.keys(errs).length) return { ok: false, step: 'check', errs, output: Object.entries(errs).map(([k, e]) => `${k}: ${e}`).join('\n') };
+    const region = CM.regionOf(modId, values);
+    fs.mkdirSync(path.join(dir, 'modules'), { recursive: true });
+    for (const d of mod.dirs) fs.cpSync(path.join(MODULES_DIR, d), path.join(dir, 'modules', d), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'main.tf.json'), JSON.stringify(cloudConfig({ account, url, modId, inputs, region, project: cred.project, name }), null, 2));
+    fs.writeFileSync(path.join(dir, 'cloud.json'), JSON.stringify({ module: modId, cloud: mod.cloud, title: mod.title, credId: cred.id, region, siteName: inputs.site_name || '', values, created: null, planned: new Date().toISOString() }, null, 2));
+    const r = await cloudPlanIn(dir, token, cred, false, mod);
+    if (!r.ok) { clearPlan(dir); fs.rmSync(dir, { recursive: true, force: true }); return { ok: false, step: r.step, output: r.output }; }
+    const runId = crypto.randomBytes(6).toString('hex'), address = `${mod.title}: ${name}`;
+    fs.writeFileSync(path.join(adir, 'pending.json'), JSON.stringify({ runId, kind: 'create', cloud: name, credId: cred.id, addresses: r.addresses, address, file: null, name, created: new Date().toISOString() }));
+    return { ok: true, runId, kind: 'create', cloud: name, addresses: r.addresses, address, output: r.output, summary: r.summary };
+  });
+}
+function planCloudDestroy({ account, url, token, name, cred }) {
+  return withLock(account.id, async () => {
+    const adir = wsDir(account.id), dir = cloudDir(account.id, name), m = LABEL_RE.test(name || '') && cloudMeta(dir);
+    if (!m) throw uerr(`There is no cloud deployment called ${name} in this account.`);
+    if (pendingMeta(adir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
+    if (!cred || cred.cloud !== m.cloud) throw uerr(`Pick ${CM.CLOUDS[m.cloud].name} credentials to destroy this deployment.`);
+    const main = readCfg(path.join(dir, 'main.tf.json'));
+    if (main) { const fresh = providerCfg(account, url); main.provider.cato = fresh.provider.cato; fs.writeFileSync(path.join(dir, 'main.tf.json'), JSON.stringify(main, null, 2)); }
+    const r = await cloudPlanIn(dir, token, cred, true, CM.MODULES[m.module]);
+    if (!r.ok) { clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
+    const runId = crypto.randomBytes(6).toString('hex'), address = `${m.title || 'cloud deployment'}: ${name}`;
+    fs.writeFileSync(path.join(adir, 'pending.json'), JSON.stringify({ runId, kind: 'destroy', cloud: name, credId: cred.id, addresses: r.addresses, address, file: null, name, created: new Date().toISOString() }));
+    return { ok: true, runId, kind: 'destroy', cloud: name, addresses: r.addresses, address, output: r.output, summary: r.summary };
+  });
+}
+async function applyCloud(account, adir, meta, token, cred) {
+  const dir = cloudDir(account.id, meta.cloud), m = cloudMeta(dir) || {};
+  const r = await run(['apply', '-input=false', '-no-color', ...cloudArgs(CM.MODULES[m.module]), 'pending.tfplan'], dir, token, 60 * 60 * 1000, cred);
+  clearPlan(dir); clearPlan(adir);
+  const st = readState(dir), kept = st.resources.map(x => x.address);
+  if (meta.kind === 'create') { if (kept.length) fs.writeFileSync(path.join(dir, 'cloud.json'), JSON.stringify({ ...m, created: new Date().toISOString() }, null, 2)); }
+  if (!kept.length) fs.rmSync(dir, { recursive: true, force: true });
+  const failed = meta.kind === 'create' ? (meta.addresses || []).filter(a => !kept.includes(a)) : kept;
+  const instances = st.resources.filter(x => x.type === 'aws_instance').map(x => x.id).filter(Boolean);
+  return { ok: r.code === 0, kind: meta.kind, address: meta.address, addresses: meta.addresses || [], cloud: meta.cloud, cloudType: m.cloud, region: m.region, credId: m.credId, instances, inState: kept.length > 0, kept, failed, output: r.stdout + (r.code !== 0 ? '\n' + r.stderr : '') };
+}
+
+function apply({ account, token, runId, cred }) {
   return withLock(account.id, async () => {
     const dir = wsDir(account.id), meta = pendingMeta(dir);
     if (!meta || meta.runId !== runId) throw uerr('This plan is no longer current. Run the plan again.');
+    if (meta.cloud) return applyCloud(account, dir, meta, token, cred);
     const r = await run(['apply', '-input=false', '-no-color', 'pending.tfplan'], dir, token);
     const state = await stateList(dir, token);
     const addrs = meta.addresses || [meta.address];
@@ -341,6 +433,11 @@ function apply({ account, token, runId }) {
 
 function discard({ account }) {
   const dir = wsDir(account.id), meta = pendingMeta(dir);
+  if (meta && meta.cloud) {
+    const cd = cloudDir(account.id, meta.cloud); clearPlan(cd);
+    if (meta.kind === 'create' && !readState(cd).resources.length) fs.rmSync(cd, { recursive: true, force: true });
+    clearPlan(dir); return { ok: true };
+  }
   if (meta && meta.kind === 'destroy') { const fp = path.join(dir, meta.file); try { fs.renameSync(fp + '.removing', fp); } catch (e) { } restoreForgotten(dir); }
   if (meta && meta.kind === 'update') { const fp = path.join(dir, meta.file); try { fs.renameSync(fp + '.editing', fp); } catch (e) { } }
   try { fs.unlinkSync(path.join(dir, 'pending.tf.json')); } catch (e) { }
@@ -366,7 +463,7 @@ function stateView({ account }) {
     return { file: f, kind: f.startsWith('dep_') ? 'deployment' : 'single', name: m.name || f.replace(/^(dep|res)_|\.tf\.json$/g, ''), template: m.templateName || null, source: m.source || (m.templateName ? 'template' : null), rows: m.rows || null, created: m.created || null, resources: items };
   });
   const unmanaged = st.resources.filter(r => !seen.has(r.address)).map(r => ({ ...r, status: 'no-config' }));
-  return { groups, unmanaged, total: st.resources.length, updated: st.updated, pending: pendingMeta(dir), folder: dir };
+  return { groups, unmanaged, clouds: cloudList(account.id), total: st.resources.length, updated: st.updated, pending: pendingMeta(dir), folder: dir };
 }
 
-module.exports = { tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDeployment, planDestroy, planUpdate, resourceConfig, apply, discard, forget, resources, stateView, DEFAULT_PROVIDER_VERSION, LABEL_RE };
+module.exports = { planCloud, planCloudDestroy, cloudList, pendingFor: account => pendingMeta(wsDir(account.id)), tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDeployment, planDestroy, planUpdate, resourceConfig, apply, discard, forget, resources, stateView, DEFAULT_PROVIDER_VERSION, LABEL_RE };
