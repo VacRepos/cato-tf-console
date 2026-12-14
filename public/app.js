@@ -571,7 +571,7 @@ async function runRead() {
 async function refreshKeysQuiet() { try { const st = await api('GET', '/api/state'); S.st.keys = st.keys; } catch (e) { } }
 
 /* ---------- write: provider-schema driven ---------- */
-const WGROUP = { if: 'Internet firewall', wf: 'WAN firewall', wnw: 'WAN network', tls: 'TLS inspection', socket: 'Sites', ipsec: 'Sites', network: 'Sites', lan: 'Sites', wan: 'Sites', static: 'Sites', site: 'Sites', wifi: 'Sites', bgp: 'Routing', license: 'Account', admin: 'Account', bulk: 'Bulk moves', group: 'Objects', application: 'App control', private: 'Private access', split: 'Client', always: 'Client', client: 'Client', dhcp: 'Network', dynamic: 'Network', sdp: 'Network', remote: 'Network', terminal: 'Network', anti: 'Threat prevention', app: 'App control' };
+const WGROUP = { if: 'Internet firewall', wf: 'WAN firewall', wnw: 'WAN network', tls: 'TLS inspection', socket: 'Sites', ipsec: 'Sites', network: 'Sites', lan: 'Sites', wan: 'Sites', static: 'Sites', site: 'Sites', wifi: 'Sites', bgp: 'Routing', license: 'Account', admin: 'Account', bulk: 'Bulk moves', lf: 'Sites', group: 'Objects', application: 'App control', private: 'Private access', split: 'Client', always: 'Client', client: 'Client', dhcp: 'Network', dynamic: 'Network', sdp: 'Network', remote: 'Network', terminal: 'Network', anti: 'Threat prevention', app: 'App control' };
 const wInfo = t => { const parts = t.replace(/^cato_/, '').split('_'); return { name: humanize(parts.join(' ')), group: WGROUP[parts[0]] || humanize(parts[0]) }; };
 function writeFields(type, values) {
   const r = S.schema && S.schema.resources[type]; if (!r) return [];
@@ -661,7 +661,8 @@ function writeCatalogHTML() {
   const cloud = typeof cloudCatalogHTML === 'function' ? cloudCatalogHTML(q) : '';
   if (!items.length) return cloud || `<p class="muted">Nothing matches.</p>`;
   const groups = {}; items.forEach(x => (groups[x.group] = groups[x.group] || []).push(x));
-  return cloud + Object.keys(groups).sort().map(g => { const its = groups[g], open = q || (S.openCats['w:' + g] ?? its.some(x => x.t === S.wType));
+  const CLOUD_GROUP = 'Cloud vSocket sites', names = Object.keys(groups); if (cloud) names.push(CLOUD_GROUP);
+  return names.sort((a, b) => a.localeCompare(b)).map(g => { if (g === CLOUD_GROUP) return cloud; const its = groups[g], open = q || (S.openCats['w:' + g] ?? its.some(x => x.t === S.wType));
     return `<div class="cat-group"><button class="cat-toggle" data-act="cat-toggle" data-v="w:${esc(g)}" aria-expanded="${!!open}"><span>${esc(g)}</span><span class="n">${its.length}</span></button>${open ? its.map(x => `<button class="cat-item" data-act="write-type" data-id="${x.t}" aria-current="${S.wType === x.t}" title="${esc(x.t)}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${esc(x.t)}</span></button>`).join('') : ''}</div>`; }).join('');
 }
 function planLinesHTML(text) {

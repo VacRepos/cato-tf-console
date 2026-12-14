@@ -2,6 +2,11 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.5.1 — 2026-12-14
+- Cloud vSocket sites: the list now says what each entry deploys (“vSocket + new VPC”, “vSocket in your VPC”, and the same for Azure and Google). All six deploy a vSocket; the second half says whether the network around it is built for you or already yours.
+- Write mode's resource list is in alphabetical order again: Cloud vSocket sites sits between Bulk moves and Global instead of above everything.
+- The LAN firewall sub-policy resource (cato_lf_sub_policy) is listed under Sites with the other LAN firewall resources, instead of in a group of its own called “Lf”.
+
 ## 0.5.0 — 2026-12-14
 - **Cloud vSocket sites.** Write mode has a new group, Cloud vSocket sites, with Cato's six vSocket modules: AWS (new VPC or existing VPC), Azure (new VNet or existing VNet) and Google Cloud (new VPCs or existing VPCs). Each one creates the Cato site and the vSocket VM in your cloud together, and shows on States as one deployment that you can destroy as a whole.
 - **Cloud credentials per account.** Accounts & keys has a Cloud credentials section under each account for AWS access keys, Azure app registrations (service principals) and Google service account keys. They are encrypted like API keys, never shown again after saving, and only that account can use them. Test checks the sign-in and what the cloud account still needs: the Cato image, key pairs and Elastic IPs (AWS), rights and the Cato image terms (Azure, which you can accept from the console), the Compute Engine API (Google).
