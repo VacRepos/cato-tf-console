@@ -40,7 +40,7 @@ function cloudCredsHTML(a) {
   const list = credsOf(a.id);
   if (S.view === 'accounts' && (!S.tfstate || S.tfstate.acct !== a.id) && !S.tfstateFor) { S.tfstateFor = a.id; api('POST', '/api/tf/state', { acct: a.id }).then(st => { S.tfstate = { ...st, acct: a.id }; S.tfstateFor = null; render(); }).catch(() => { S.tfstateFor = null; }); }
   return `<section class="clouds-sec"><div class="cs-h"><div><h2>Cloud credentials <span class="muted">(${list.length})</span></h2><p class="tagline">For vSocket sites in your own AWS, Azure or Google Cloud account. Encrypted like your API keys and never shown again after you save them. Only ${esc(a.name)} can use them.</p></div>
-    <div class="inline" style="width:auto"><button class="btn" data-act="cl-add" data-acct="${a.id}">+ Add cloud credentials</button><button class="btn ghost sm" data-act="view" data-v="guide">What do I need?</button></div></div>
+    <div class="inline" style="width:auto"><button class="btn" data-act="cl-add" data-acct="${a.id}">+ Add cloud credentials</button><button class="btn ghost sm" data-act="open-guide" data-v="cloud">What do I need?</button></div></div>
     ${list.length ? `<div class="ccards">${list.map(credCardHTML).join('')}</div>` : '<div class="callout"><b>No cloud credentials yet.</b><p>Add them to deploy vSocket sites in AWS, Azure or Google Cloud from Write mode. The guide shows what to set up in each cloud first.</p></div>'}
   </section>`;
 }
@@ -85,7 +85,7 @@ Object.assign(ACT, {
   'cl-terms': el => { const c = credById(el.dataset.id); openModal(confirmModal('Accept the Cato vSocket image terms in Azure?', `This accepts Azure Marketplace's terms for the Cato vSocket image (publisher catonetworks, offer cato_socket, plan public-cato-socket) in subscription ${esc(c.info.subscription || '…' + c.info.subTail)}, as <span class="mono">az vm image terms accept</span> does. It is needed once per subscription before a vSocket VM can be created there.`, 'm-cl-terms', `data-id="${c.id}"`, false, 'Accept the terms')); return false; },
   'm-cl-terms': async el => { closeModal(); S.busyCred = el.dataset.id; render(); try { const r = await api('POST', `/api/clouds/${el.dataset.id}/azure-terms`, {}); await refreshState(); toast(r.ok ? 'Terms accepted. The subscription is ready.' : 'Terms accepted.'); } catch (e) { toast(e.message); } S.busyCred = null; },
   'cm-cloud': el => { CMO = { ...CMO, cloud: el.dataset.v, values: {}, err: '', fileInfo: null, fileName: null }; modalBox().innerHTML = credModalHTML(); return false; },
-  'm-guide': el => { closeModal(); S.guideCloud = el.dataset.v; S.view = 'guide'; },
+  'm-guide': el => { closeModal(); S.guideCloud = el.dataset.v; S.guideSec = 'cloud'; S.view = 'guide'; },
   'cm-save': async el => {
     const m = CMO, body = { name: m.name, values: { ...m.values } };
     const box = $('m_err');
@@ -156,7 +156,7 @@ function cRoutesHTML(f, R) {
 }
 function cloudPreflightHTML(R, mod) {
   const c = credById(R.cred), region = CM.regionOf(R.mod, R.values), t = c && c.lastTest;
-  if (!c) return `<div class="callout warn"><b>No ${esc(cloudName(mod.cloud))} credentials for ${esc(acct(S.acct).name)}.</b><p>Add them under Accounts &amp; keys first.</p><div class="btn-row"><button class="btn" data-act="cl-add" data-acct="${S.acct}">+ Add cloud credentials</button><button class="btn ghost sm" data-act="view" data-v="guide">What do I need?</button></div></div>`;
+  if (!c) return `<div class="callout warn"><b>No ${esc(cloudName(mod.cloud))} credentials for ${esc(acct(S.acct).name)}.</b><p>Add them under Accounts &amp; keys first.</p><div class="btn-row"><button class="btn" data-act="cl-add" data-acct="${S.acct}">+ Add cloud credentials</button><button class="btn ghost sm" data-act="open-guide" data-v="cloud">What do I need?</button></div></div>`;
   const stale = mod.cloud === 'aws' && t && region && t.region !== region;
   return `<div class="cpre"><div class="out-head"><div class="out-title"><b>Before you plan</b><span class="out-meta">${t ? `${esc(c.name)} · tested ${fmtWhen(t.at)}${t.region ? ` in ${esc(t.region)}` : ''}` : `${esc(c.name)} · not tested yet`}</span></div><button class="btn ghost sm" data-act="c-test"${S.busyCred === c.id ? ' disabled' : ''}>${S.busyCred === c.id ? 'Testing…' : stale ? `Test in ${esc(region)}` : t ? 'Test again' : 'Test now'}</button></div>
     ${stale ? `<p class="tagline st-warn">The last test was in ${esc(t.region)}. Test again in ${esc(region)}: the image, key pairs and Elastic IPs are per region.</p>` : ''}
@@ -268,18 +268,19 @@ const GUIDE = {
     ask: [['New VPCs', 'Region and zone, site name, management/WAN/LAN subnets, the vSocket’s three IPs, who may reach the management address. Network and VM names are made from the deployment name.'], ['Existing VPCs', 'Region and zone, site name and type, the three networks and subnets, two reserved static addresses, LAN subnet range, the vSocket’s three IPs, machine type.'], ['Optional', 'License ID.']],
     know: ['The vSocket image comes from Cato’s public image project: nothing to subscribe to.', 'Cato’s module waited with a shell “sleep” before destroying the site; the console’s copy waits inside Terraform instead, so it works on Windows.'] }
 };
-function cloudGuideHTML() {
+function cloudGuideBody() {
   const c = S.guideCloud || 'aws', g = GUIDE[c];
-  return `<div class="page guide"><div class="eyebrow">Setup › Cloud guide</div><h1>What each cloud needs for a vSocket site</h1><p class="lede">Do part 1 once per cloud account. After that each deployment only asks for the values in part 3.</p>
+  return `<p>Do part 1 once per cloud account. After that each deployment only asks for the values in part 3.</p>
     <div class="ctabs" role="tablist" aria-label="Cloud">${Object.keys(GUIDE).map(k => `<button role="tab" aria-selected="${k === c}" data-act="guide-cloud" data-v="${k}">${esc(CM.CLOUDS[k].long)}</button>`).join('')}</div>
     <section class="gsec"><h2>1 · In your ${esc(CM.CLOUDS[c].long)} account, once</h2><ol class="gsteps">${g.once.map(([t, d, cmd]) => `<li><b>${esc(t)}</b><span>${esc(d)}</span>${cmd ? `<span class="gcmd"><code>${esc(cmd)}</code><button class="btn ghost sm" data-act="copy-cmd" data-v="${esc(cmd)}">Copy</button></span>` : ''}</li>`).join('')}</ol></section>
     <div class="gcols"><section class="gsec"><h2>2 · What the console stores</h2><p class="tagline">Accounts &amp; keys › your account › Cloud credentials. Encrypted like your API keys.</p><dl class="gstore">${g.store.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="tagline">${esc(g.test)}</p></section>
       <section class="gsec"><h2>3 · What each deployment asks for</h2><dl class="gask">${g.ask.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section></div>
     <section class="gsec gknow"><h2>Good to know</h2><ul>${g.know.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>
-    <div class="btn-row">${S.acct ? `<button class="btn primary" data-act="guide-add">+ Add ${esc(CM.CLOUDS[c].name)} credentials to ${esc(acct(S.acct).name)}</button>` : ''}<button class="btn ghost" data-act="view" data-v="setup">Back to Setup</button></div></div>`;
+    <div class="btn-row">${S.acct ? `<button class="btn primary" data-act="guide-add">+ Add ${esc(CM.CLOUDS[c].name)} credentials to ${esc(acct(S.acct).name)}</button>` : ''}</div>`;
 }
 Object.assign(ACT, {
   'guide-cloud': el => { S.guideCloud = el.dataset.v; },
+  'open-guide': el => { S.guideSec = el.dataset.v || 'start'; S.view = 'guide'; },
   'guide-add': () => { openCredModal({ mode: 'add', acct: S.acct, cloud: S.guideCloud || 'aws' }); return false; },
   'copy-cmd': el => { copyText(el.dataset.v, 'Command copied'); return false; }
 });

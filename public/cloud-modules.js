@@ -59,7 +59,7 @@
         cidr('vpc_network_range', 'VPC range', { ph: 'e.g. 10.10.0.0/16', hint: 'A range that doesn’t overlap your other networks or sites.' }),
         cidr('subnet_range_mgmt', 'Management subnet', { within: 'vpc_network_range' }), cidr('subnet_range_wan', 'WAN subnet', { within: 'vpc_network_range' }), cidr('subnet_range_lan', 'LAN subnet', { within: 'vpc_network_range' }),
         ip('mgmt_eni_ip', 'vSocket management IP', { within: 'subnet_range_mgmt', aws: true, hint: AWS_RESERVED }), ip('wan_eni_ip', 'vSocket WAN IP', { within: 'subnet_range_wan', aws: true, hint: AWS_RESERVED }), ip('lan_eni_ip', 'vSocket LAN IP', { within: 'subnet_range_lan', aws: true, hint: AWS_RESERVED }),
-        F('ingress_cidr_blocks', 'Allowed inbound ranges', { type: 'lines', req: true, check: 'cidr', group: 'Network', ph: 'e.g. 203.0.113.10/32', hint: 'Who may reach the vSocket’s public addresses. As few as possible: your office or your IP with /32.' }),
+        F('ingress_cidr_blocks', 'Allowed inbound ranges', { type: 'lines', req: true, check: 'cidr', group: 'Network', ph: 'e.g. 203.0.113.10/32', hint: 'Your office or your public IP with /32. Cato’s current module asks for this but doesn’t apply it: the vSocket only connects out, and its public side has no inbound rules.' }),
         F('instance_type', 'Instance type', { type: 'choice', opts: AWS_TYPES, def: 'c5.xlarge', group: 'vSocket VM' }),
         F('key_pair', 'Key pair', { req: true, group: 'vSocket VM', listFrom: 'keyPairs', hint: 'An EC2 key pair that already exists in the region.' }),
         routes(false)] },

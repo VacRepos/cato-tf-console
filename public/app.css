@@ -750,3 +750,23 @@ body.m-write{--accent-text:#fca5a5}
 .gknow h2{color:var(--warn)}.gknow ul{margin:0;padding-left:20px;display:grid;gap:6px}
 @media (max-width:560px){.ccard{grid-template-columns:minmax(0,1fr)}.ccard .cbadge{justify-self:start}.gstore,.gask{grid-template-columns:minmax(0,1fr)}}
 .cblurb{margin-bottom:16px}
+/* ===== Guide page (0.5.1) ===== */
+.gpage{max-width:1180px}
+.g-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px 20px;margin-bottom:18px}
+.g-wrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start}
+.g-toc{position:sticky;top:12px;display:grid;gap:2px;padding:8px;border:1px solid var(--line);border-radius:calc(var(--radius) + 2px);background:var(--surface)}
+.g-toc button{display:flex;gap:10px;align-items:baseline;text-align:left;padding:8px 10px;border:0;border-radius:var(--radius);background:none;color:var(--ink-2);font:inherit;font-size:14px;cursor:pointer}
+.g-toc button:hover{background:var(--surface-2);color:var(--ink)}
+.g-toc button[aria-current=true]{background:var(--surface-2);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 #7dd3fc}
+.g-n{font:600 12px var(--font-mono);color:var(--ink-2);min-width:16px}
+.g-body{min-width:0;display:grid;gap:12px;align-content:start;font-size:14.5px;line-height:1.6}
+.g-body>h2{font-size:22px}.g-body h3{font-size:16px;margin-top:8px}.g-body h4{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);margin-top:4px}
+.g-body p{max-width:78ch}
+.glist{margin:0;padding-left:20px;display:grid;gap:6px}
+.gtbl td{vertical-align:top;white-space:normal;min-width:120px}
+.gmod{display:grid;gap:8px;padding:16px 18px;border:1px solid var(--line);border-radius:calc(var(--radius) + 2px);background:var(--surface)}
+.gmod h3{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0}.gmod h3 .muted{font-size:12.5px;font-weight:400}
+.g-pager{display:flex;justify-content:space-between;gap:10px;margin-top:10px;padding-top:14px;border-top:1px solid var(--line)}
+.g-body .st-ok{color:var(--ok)}.g-body .st-bad{color:var(--bad)}
+@media (max-width:900px){.g-wrap{grid-template-columns:minmax(0,1fr)}.g-toc{position:static;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}}
+.gol{margin:0;padding-left:24px;display:grid;gap:8px}.gol li{padding-left:4px}.gol li::marker{color:#7dd3fc;font-weight:700}

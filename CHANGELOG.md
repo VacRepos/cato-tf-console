@@ -2,6 +2,11 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.5.2 — 2026-12-14
+- **Guide** in the left menu: the whole install and deployment guide inside the console (getting started, install on Windows and Mac, accounts and keys, Read and Write, cloud setup, cloud credentials, deploying a vSocket site, updates and your data, troubleshooting), with a **Download as PDF** button. It also has a **vSocket module reference**: for each of the six modules, what it's for, how it works step by step, what it creates in Cato and in the cloud, what it asks for, and what to know.
+- “What do I need?” and Setup's cloud guide button open the Guide at Cloud setup.
+- AWS new VPC: the “Allowed inbound ranges” hint now says that Cato's current module asks for them but doesn't apply them (the vSocket's public side has no inbound rules; it only connects out).
+
 ## 0.5.1 — 2026-12-14
 - Cloud vSocket sites: the list now says what each entry deploys (“vSocket + new VPC”, “vSocket in your VPC”, and the same for Azure and Google). All six deploy a vSocket; the second half says whether the network around it is built for you or already yours.
 - Write mode's resource list is in alphabetical order again: Cloud vSocket sites sits between Bulk moves and Global instead of above everything.

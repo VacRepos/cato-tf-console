@@ -8,6 +8,7 @@ const MODE_ICON = {
 };
 const ICON = {
   run: '<svg viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></svg>',
+  guide: '<svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h7M9 11.5h5"/></svg>',
   accounts: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>',
   templates: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7M17.5 14v7"/></svg>',
   states: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
@@ -112,7 +113,7 @@ function lockPopHTML() {
     <div class="lp-f"><button class="btn ghost sm" data-act="lp-close">Stay in Read</button></div></div>`;
 }
 function railHTML() {
-  const nav = [['run', 'Run'], ['templates', 'Templates'], ['states', 'States'], ['accounts', 'Accounts & keys'], ['history', 'History'], ['setup', 'Setup']];
+  const nav = [['run', 'Run'], ['templates', 'Templates'], ['states', 'States'], ['accounts', 'Accounts & keys'], ['history', 'History'], ['setup', 'Setup'], ['guide', 'Guide']];
   const t = S.st && S.st.terraform, sch = S.st && S.st.schema;
   const setupWarn = !(t && t.found) || !sch;
   const chev = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -791,7 +792,7 @@ function setupViewHTML() {
       <div class="inline"><input id="pver" value="${esc(st.settings.providerVersion || '')}" aria-label="Provider version constraint"><button class="btn sm" data-act="save-pver">Save version</button><button class="btn sm primary" data-act="fetch-schema"${!t.found || S.wbusy ? ' disabled' : ''}>${S.wbusy ? 'Loading…' : sch ? 'Reload schema' : 'Load schema'}</button></div>
       <span class="tagline">Version constraint for the provider. Reloading picks the newest version that matches.</span>${S.setupLog ? `<pre class="log">${esc(S.setupLog)}</pre>` : ''}</div></div>
     ${typeof updSetupRowHTML === 'function' ? updSetupRowHTML() : ''}
-    <div class="row"><b>Cloud vSocket sites</b><div><span>Deploy vSockets in AWS, Azure or Google Cloud from Write mode with Cato's modules. Each cloud needs some setup in its own account first, and credentials saved per Cato account.</span><div class="inline"><button class="btn sm" data-act="view" data-v="guide">Open the cloud guide</button></div></div></div>
+    <div class="row"><b>Cloud vSocket sites</b><div><span>Deploy vSockets in AWS, Azure or Google Cloud from Write mode with Cato's modules. Each cloud needs some setup in its own account first, and credentials saved per Cato account.</span><div class="inline"><button class="btn sm" data-act="open-guide" data-v="cloud">Open the cloud guide</button></div></div></div>
     <div class="row"><b>Read catalog</b><div>${okp(true)}<span>${S.catalog ? S.catalog.ops.length : '…'} queries from ${esc(st.catalogSource)}</span></div></div>
     <div class="row"><b>Your public IP</b><div><button class="btn sm" data-act="check-ip">Check my public IP</button>${S.publicIp ? `<span class="mono">${esc(S.publicIp)}</span><span class="tagline">If a key has an IP allowlist, this address (as seen by Cato) must be on it. With the Cato client connected, this is your Cato egress IP.</span>` : ''}</div></div>
   </div></div>`;
@@ -841,7 +842,7 @@ function renderInner() {
   if (S.view === 'accounts') m.innerHTML = accountsViewHTML();
   else if (S.view === 'history') m.innerHTML = historyViewHTML();
   else if (S.view === 'setup') m.innerHTML = setupViewHTML();
-  else if (S.view === 'guide') m.innerHTML = typeof cloudGuideHTML === 'function' ? cloudGuideHTML() : setupViewHTML();
+  else if (S.view === 'guide') m.innerHTML = guideViewHTML();
   else if (S.view === 'templates') m.innerHTML = templatesViewHTML();
   else if (S.view === 'states') m.innerHTML = accounts().length ? statesViewHTML() : onboardHTML();
   else if (!accounts().length) m.innerHTML = onboardHTML();
