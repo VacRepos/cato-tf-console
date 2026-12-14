@@ -64,7 +64,7 @@ function credModalHTML() {
   <div class="modal-b">${tabs}
     ${m.mode === 'replace' ? '<p class="tagline">Type only what changed. Empty secret fields keep their saved value.</p>' : ''}
     <div class="form-grid">${m.mode !== 'replace' ? `<div class="field wide"><label for="cm_name">Name</label><input id="cm_name" data-cmname type="text" value="${esc(m.name ?? (ed ? ed.name : ''))}" placeholder="e.g. Lab ${esc(cloudName(m.cloud))} deployer"></div>` : ''}${fields.map(fieldHTML).join('')}</div>
-    ${m.mode === 'add' ? `<p class="tagline">${m.cloud === 'aws' ? 'Use the access key of a dedicated IAM user for deployments, not your admin user.' : m.cloud === 'azure' ? 'An app registration with Contributor on the subscription, or on the resource group you deploy into.' : 'A service account that can create networks, firewall rules, disks and VMs in the project (Compute Admin covers it).'} <button class="linkbtn" data-act="m-guide" data-v="${m.cloud}">What does ${esc(cloudName(m.cloud))} need?</button></p>` : ''}
+    ${m.mode === 'add' ? `<p class="tagline">${m.cloud === 'aws' ? 'Use the access key of a dedicated IAM user for deployments, not your admin user.' : m.cloud === 'azure' ? 'An app registration with Contributor on the subscription, or on the resource group you deploy into.' : 'A service account with the roles Compute Admin and Service Account User in the project.'} <button class="linkbtn" data-act="m-guide" data-v="${m.cloud}">What does ${esc(cloudName(m.cloud))} need?</button></p>` : ''}
     <div id="m_err" class="err" role="alert">${esc(m.err || '')}</div></div>
   <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn" data-act="cm-save">${m.mode === 'add' ? 'Save' : 'Save changes'}</button><button class="btn primary" data-act="cm-save" data-test="1">${m.mode === 'add' ? 'Save and test' : 'Save and test'}</button></div>`;
 }
@@ -261,7 +261,7 @@ const GUIDE = {
     know: ['Cato recommends applying Azure deployments one change at a time; the console does that for you (Terraform parallelism 1).', 'The module makes a random admin user and password for the VM. Terraform keeps them in the deployment’s state file in the console’s data folder on this computer.', 'Client secrets expire. A deployment can’t be changed or destroyed with an expired secret: replace the values first.'] },
   gcp: { once: [
       ['Turn on the Compute Engine API', 'In the project you deploy into: APIs & Services › Enable APIs › Compute Engine API.'],
-      ['Make a service account for deployments', 'IAM & Admin › Service accounts › Create, for example “cato-deployer”. It needs rights to create networks, subnets, addresses, firewall rules, disks and VMs (Compute Admin covers it).'],
+      ['Make a service account for deployments', 'IAM & Admin › Service accounts › Create, for example “cato-deployer”. Give it the roles Compute Admin and Service Account User (the vSocket VM runs as the project’s default compute service account).'],
       ['Create a JSON key for it', 'The service account › Keys › Add key › JSON. Upload the file in the console, then delete the downloaded copy.']],
     store: [['Service account key', 'the whole file, never shown again'], ['Project ID', 'read from the key'], ['Default region', 'e.g. us-central1']],
     test: 'Test signs in with the key, reads the project, and checks the Compute Engine API is on and Cato’s image can be read. It creates nothing.',

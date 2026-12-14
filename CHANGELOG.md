@@ -5,6 +5,7 @@ The console shows the notes for every version newer than yours before you update
 ## 0.5.1 — 2026-12-14
 - Cloud vSocket sites: the list now says what each entry deploys (“vSocket + new VPC”, “vSocket in your VPC”, and the same for Azure and Google). All six deploy a vSocket; the second half says whether the network around it is built for you or already yours.
 - Write mode's resource list is in alphabetical order again: Cloud vSocket sites sits between Bulk moves and Global instead of above everything.
+- Cloud guide (Google Cloud): the deployment service account also needs the Service Account User role, because the vSocket VM runs as the project’s default compute service account.
 - The LAN firewall sub-policy resource (cato_lf_sub_policy) is listed under Sites with the other LAN firewall resources, instead of in a group of its own called “Lf”.
 
 ## 0.5.0 — 2026-12-14
