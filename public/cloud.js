@@ -184,7 +184,7 @@ function cloudWriteHTML() {
   if (!S.cloudRun || S.cloudRun.mod !== modId) cloudStart(modId);
   const R = S.cloudRun, creds = credsOf(S.acct).filter(c => c.cloud === mod.cloud), groups = [...new Set(mod.fields.map(f => f.group))];
   const nameErr = R.errs._name;
-  const form = `<section class="pane form" aria-label="Values"><div class="pane-h"><div><div class="eyebrow">Cloud vSocket site · Cato module</div><h2>${esc(mod.title)}</h2></div></div>
+  const form = `<section class="pane form" aria-label="Values"><div class="pane-h"><div><div class="eyebrow">Cloud vSocket site · Cato module</div><h2>${esc(mod.title)}</h2></div>${savedToolsHTML()}</div>${savedBannerHTML()}
     <p class="apiline"><span class="tag">Module</span><code>catonetworks/${esc(mod.root)}</code><a href="https://registry.terraform.io/modules/catonetworks/${esc(mod.root.replace(/^vsocket-/, 'vsocket-'))}/cato/latest" target="_blank" rel="noopener">Module docs ↗</a></p>
     <p class="tagline cblurb">${esc(mod.blurb)}</p>
     <div class="form-grid">
@@ -209,7 +209,7 @@ async function cloudPlan() {
   if (Object.keys(R.errs).length) { render(); toast('Fix the highlighted fields first.'); const e = document.querySelector('.pane.form .has-err'); if (e) e.scrollIntoView({ block: 'center' }); return; }
   S.wbusy = `Running terraform init and plan for ${mod.title}… The first time this downloads the ${cloudName(mod.cloud)} provider and can take a few minutes.`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
   try {
-    const r = await api('POST', '/api/cloud/plan', { acct: S.acct, key: S.key, module: R.mod, name: R.name, cred: R.cred, values: R.values });
+    const r = await api('POST', '/api/cloud/plan', { acct: S.acct, key: S.key, module: R.mod, name: R.name, cred: R.cred, values: R.values, ...savedPlanExtra() });
     if (r.ok) S.plan = r; else if (r.step === 'check') { Object.assign(R.errs, r.errs || {}); S.wErr = 'Some values need fixing (highlighted in the form).'; } else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`;
   } catch (e) { S.wErr = e.message; }
   S.wbusy = null; render();

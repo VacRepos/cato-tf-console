@@ -10,6 +10,7 @@ const secrets = require('./secrets');
 const cato = require('./cato');
 const tf = require('./tf');
 const clouds = require('./clouds');
+const configs = require('./configs');
 const CM = require('../public/cloud-modules');
 
 const PORT = Number(process.env.CTFC_PORT || 8740);
@@ -82,6 +83,7 @@ route('DELETE', '/api/accounts/:id', (b, p) => {
   db.saveAccounts(list.filter(a => a.id !== id));
   db.saveKeys(db.keys().filter(k => k.acct !== id));
   clouds.removeAccount(id);
+  configs.removeAccount(id);
   return { ok: true };
 });
 
@@ -154,12 +156,14 @@ route('GET', '/api/tf/schema', () => store.readJSON('provider-schema.json', null
 route('POST', '/api/tf/plan', async b => {
   const ctx = resolve(b.acct, b.key, true);
   const r = await tf.planCreate({ account: ctx.account, url: ctx.url, token: ctx.token, type: b.type, label: b.label, values: b.values || {} });
+  rememberForm(ctx.account.id, r, b);
   if (!r.ok) store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan ${b.type}.${b.label}`, result: `Failed at ${r.step}`, ok: false });
   return r;
 });
 route('POST', '/api/tf/plan-run', async b => {
   const ctx = resolve(b.acct, b.key, true);
   const r = await tf.planDeployment({ account: ctx.account, url: ctx.url, token: ctx.token, name: b.name, resources: b.resources, meta: b.meta && typeof b.meta === 'object' ? { template: String(b.meta.template || ''), templateName: String(b.meta.templateName || '').slice(0, 120), rows: Number(b.meta.rows) || null, source: b.meta.source === 'csv' ? 'csv' : 'template' } : null });
+  rememberForm(ctx.account.id, r, b);
   if (!r.ok) store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan run ${b.name}`, result: `Failed at ${r.step}`, ok: false });
   return r;
 });
@@ -235,6 +239,7 @@ route('POST', '/api/cloud/plan', async b => {
   if (!mod) throw httpErr(400, 'Unknown cloud module.');
   const cred = credFor(ctx.account.id, b.cred, CM.regionOf(b.module, b.values || {}));
   const r = await tf.planCloud({ account: ctx.account, url: ctx.url, token: ctx.token, name: String(b.name || ''), modId: b.module, values: b.values || {}, cred });
+  rememberForm(ctx.account.id, r, b);
   if (r.ok) clouds.touch(cred.id, { lastUsed: new Date().toISOString() });
   else store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Plan ${mod.title}: ${b.name}`, result: `Failed at ${r.step}`, ok: false });
   return r;
@@ -308,6 +313,7 @@ route('POST', '/api/tf/apply', async b => {
       touchKey(ctx.key.id, { lastUsed: new Date().toISOString() });
       store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Create ${r.address}`, result: r.ok ? 'Applied (HA, in steps)' : `Stopped part way${r.kept.length ? ` (${r.kept.length} in state; Finish deployment on States)` : ''}`, ok: r.ok });
       job.result = r;
+      afterApply(ctx.account, pend, cm, b, r);
     }).catch(e => { job.error = e.message; job.result = { ok: false, kind: 'create', address: pend.address, output: e.message, kept: [], failed: [] }; })
       .finally(() => { job.done = true; job.ended = new Date().toISOString(); for (const s of job.steps) if (s.state === 'run') s.state = job.result && job.result.ok ? 'done' : 'fail'; });
     return { job: true, runId: b.runId };
@@ -324,9 +330,54 @@ route('POST', '/api/tf/apply', async b => {
     }
   }
   store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `${r.kind === 'destroy' ? 'Destroy' : r.kind === 'update' ? 'Update' : 'Create'} ${r.address}`, result: r.ok ? 'Applied' : `Apply failed${r.kept && r.kept.length ? ` (${r.kept.length} kept in state)` : ''}`, ok: r.ok });
+  afterApply(ctx.account, pend, cm, b, r);
   return r;
 });
-route('POST', '/api/tf/discard', b => { const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.'); return tf.discard({ account: a }); });
+route('POST', '/api/tf/discard', b => { const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.'); planForms.delete(a.id); return tf.discard({ account: a }); });
+
+// ---------- saved configs ----------
+// A plan made from a saved config remembers it (in memory) until the apply, so the config can
+// record the deploy and, if it keeps itself up to date, take the values that were deployed.
+const planForms = new Map();
+function rememberForm(acctId, r, b) {
+  planForms.delete(acctId);
+  if (r && r.ok && r.runId && b.configId) planForms.set(acctId, { runId: r.runId, configId: String(b.configId), form: b.form && typeof b.form === 'object' ? b.form : null });
+}
+function afterApply(account, pend, cm, b, r) {
+  try {
+    const pf = planForms.get(account.id); planForms.delete(account.id);
+    if (!r || !r.ok || !pend) return;
+    if (r.kind === 'create' && pf && pf.runId === b.runId) configs.deployed(pf.configId, account.id, pf.form, `Deployed: ${r.address}`);
+    if (r.kind !== 'destroy') return;
+    // Destroying a cloud deployment can keep its values as a saved config (on by default).
+    if (pend.cloud && cm && cm.values && b.keepConfig) {
+      const has = configs.list(account.id).some(c => c.kind === 'cloud' && c.type === cm.module && c.label === pend.cloud);
+      if (!has) {
+        const base = cm.siteName || pend.cloud, taken = n => configs.list(account.id).some(c => c.name.toLowerCase() === n.toLowerCase());
+        let name = base; for (let i = 2; taken(name) && i < 50; i++) name = `${base} (${i})`;
+        configs.create({ kind: 'cloud', type: cm.module, typeName: cm.title, name, label: pend.cloud, credId: cm.credId, values: cm.values, scope: 'account', keepUpdated: true }, account.id, { auto: true, what: `Kept when ${pend.cloud} was destroyed` });
+      }
+    }
+    const view = tf.stateView({ account });
+    configs.destroyed(account.id, c => {
+      if (configs.statusOf(c, view).deployed) return false;
+      if (pend.cloud) return c.kind === 'cloud' && c.label === pend.cloud && (!cm || c.type === cm.module);
+      if (c.kind === 'single') return (pend.addresses || []).includes(`${c.type}.${c.label}`);
+      if (c.kind === 'template') return pend.file === `dep_${c.label}.tf.json`;
+      return false;
+    }, `Destroyed: ${r.address}`);
+  } catch (e) { console.error('saved configs:', e.message); }
+}
+const configAcct = id => { const a = db.accounts().find(x => x.id === String(id || '')); if (!a) throw httpErr(404, 'Account not found.'); return a; };
+route('GET', '/api/configs', (b, p, url) => {
+  const a = configAcct(url.searchParams.get('acct'));
+  let view = null; try { view = tf.stateView({ account: a }); } catch (e) { }
+  return configs.list(a.id).map(c => ({ ...c, status: configs.statusOf(c, view) }));
+});
+route('POST', '/api/configs', b => configs.create(b, configAcct(b.acct).id));
+route('POST', '/api/configs/:id/edit', (b, p) => configs.update(p.id, b, configAcct(b.acct).id));
+route('POST', '/api/configs/:id/duplicate', (b, p) => configs.duplicate(p.id, b.name, configAcct(b.acct).id));
+route('DELETE', '/api/configs/:id', (b, p, url) => { const c = configs.remove(p.id, configAcct(url.searchParams.get('acct') || b.acct).id); return { ok: true, name: c.name }; });
 route('POST', '/api/tf/resources', async b => {
   const a = db.accounts().find(x => x.id === String(b.acct)); if (!a) throw httpErr(404, 'Account not found.');
   let token = null; try { if (b.key) token = resolve(b.acct, b.key, false).token; } catch (e) { }

@@ -710,13 +710,14 @@ function resourcesHTML() {
   const n = r.managed.reduce((x, m) => x + m.addresses.length, 0);
   return `<div class="divider"></div><div class="out-head"><div class="out-title"><b>Managed here</b><span class="out-meta">${n} resource${n === 1 ? '' : 's'} in this account's workspace</span></div><button class="btn ghost sm" data-act="view" data-v="states">Open States</button></div><p class="tagline">See, check and destroy everything in this account's Terraform state under States.</p>`;
 }
-function wmodeSegHTML() { const t = S.wmode === 'template'; return `<div class="inmode wmode" role="group" aria-label="What to run"><button data-act="wmode" data-v="single" aria-pressed="${!t}">Single resource</button><button data-act="wmode" data-v="template" aria-pressed="${t}">Template</button></div>`; }
+function wmodeSegHTML() { const m = S.wmode === 'template' || S.wmode === 'saved' ? S.wmode : 'single', n = S.saved && S.savedAcct === S.acct ? S.saved.length : 0; return `<div class="inmode wmode wmode3" role="group" aria-label="What to run"><button data-act="wmode" data-v="single" aria-pressed="${m === 'single'}" title="Single resource">Resource</button><button data-act="wmode" data-v="template" aria-pressed="${m === 'template'}">Template</button><button data-act="wmode" data-v="saved" aria-pressed="${m === 'saved'}">Saved${n ? ` <span class="n">${n}</span>` : ''}</button></div>`; }
 function writeViewHTML() {
   const t = S.st.terraform;
   if (!t.found) return `<div class="page"><div class="callout warn"><b>Terraform isn't installed for the console yet.</b><p>Write mode needs Terraform ${TF_DEFAULT}. The console downloads it from HashiCorp into its own folder and checks it against HashiCorp's published checksum. Or point to an existing Terraform under Setup.</p><div class="btn-row"><button class="btn primary" data-act="tf-install"${S.tfInstalling ? ' disabled' : ''}>${S.tfInstalling ? 'Downloading…' : `Download Terraform ${TF_DEFAULT}`}</button><button class="btn ghost" data-act="view" data-v="setup">Open Setup</button></div></div></div>`;
   if (!S.schema) return `<div class="page"><div class="callout"><b>Load the Cato provider schema</b><p>The console downloads the Cato Terraform provider once and reads its schema, so every write form matches the provider exactly. This takes up to a minute the first time.</p><button class="btn primary" data-act="fetch-schema"${S.wbusy ? ' disabled' : ''}>${S.wbusy ? 'Loading…' : 'Load provider schema'}</button>${S.setupLog ? `<pre class="log">${esc(S.setupLog)}</pre>` : ''}</div></div>`;
   if (!canWrite()) return `<div class="page"><div class="locked"><b>Writing is locked for this key.</b><p>Pick a write (Edit) key for ${esc(acct(S.acct).name)} to plan changes.</p><button class="btn" data-act="ctx">Change key</button></div></div>`;
   if (S.wmode === 'template') return `<div class="run">${templateRunHTML()}</div>`;
+  if (S.wmode === 'saved') return savedViewHTML();
   if (!S.wType) S.wType = Object.keys(S.schema.resources).sort().find(x => x === 'cato_socket_site') || Object.keys(S.schema.resources).sort()[0];
   if (typeof cloudWriteHTML === 'function' && String(S.wType).startsWith('cloud:') && !S.wEdit) return cloudWriteHTML();
   wantLookups();
@@ -726,7 +727,7 @@ function writeViewHTML() {
   const preview = { resource: { [type]: { [S.wLabel || '<name>']: vals } } };
   return `<div class="run">
     <section class="pane cat" aria-label="Resources">${catTogHTML('resource list')}${wmodeSegHTML()}<div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')}</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
-    <section class="pane form" aria-label="Values"><div class="pane-h"><div><div class="eyebrow">${esc(info.group)}</div><h2>${esc(info.name)}</h2></div></div>
+    <section class="pane form" aria-label="Values"><div class="pane-h"><div><div class="eyebrow">${esc(info.group)}</div><h2>${esc(info.name)}</h2></div>${S.wEdit ? '' : savedToolsHTML()}</div>${savedBannerHTML()}
       <p class="apiline"><span class="tag">Terraform</span><code>${esc(type)}</code><a href="https://registry.terraform.io/providers/catonetworks/cato/latest/docs/resources/${esc(type.replace(/^cato_/, ''))}" target="_blank" rel="noopener">Provider docs ↗</a></p>
       ${S.wEdit ? '' : `<div class="form-tools"><div class="inmode" role="group" aria-label="How values are entered"><span class="inmode-l">Values from</span><button data-act="w-input" data-v="manual" aria-pressed="${S.wInput !== 'csv'}">Manual form</button><button data-act="w-input" data-v="csv" aria-pressed="${S.wInput === 'csv'}">CSV file</button></div></div>`}
       ${S.wInput === 'csv' && !S.wEdit ? `${singleCsvHTML(type)}<details class="more" data-more${S.moreOpen ? ' open' : ''}><summary>Values for every row (CSV columns override them)</summary><div class="form-grid">${groupedFieldsHTML(req, {}, formOf('single'))}</div>${opt.length ? `<div class="form-grid">${groupedFieldsHTML(opt, {}, formOf('single'))}</div>` : ''}</details>` : `
@@ -755,7 +756,7 @@ async function wPlan() {
   S.wErrs = errs; if (Object.keys(errs).length) { render(); toast('Fix the highlighted fields first.'); return; }
   S.wbusy = 'Running terraform plan… (the first run in an account also runs terraform init)'; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
   try {
-    const r = S.wEdit ? await api('POST', '/api/tf/plan-update', { acct: S.acct, key: S.key, address: S.wEdit.address, values: vals }) : await api('POST', '/api/tf/plan', { acct: S.acct, key: S.key, type: S.wType, label: S.wLabel, values: vals });
+    const r = S.wEdit ? await api('POST', '/api/tf/plan-update', { acct: S.acct, key: S.key, address: S.wEdit.address, values: vals }) : await api('POST', '/api/tf/plan', { acct: S.acct, key: S.key, type: S.wType, label: S.wLabel, values: vals, ...savedPlanExtra() });
     if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`;
   }
   catch (e) { S.wErr = e.message; }
@@ -773,21 +774,22 @@ function approveModal() {
   <div class="modal-b"><div class="confirm-banner"><span>WRITE · CHANGES GO LIVE</span><b>${esc(a.name)}</b><span class="cb-line"><span class="cb-env env-${a.env}">${ENV_LABEL[a.env]}</span><span class="mono">Account ${esc(a.id)}</span>${keyChip(keyOf(S.key))}</span></div>
   <p class="m0">${p.kind === 'update' ? `Terraform will <b>${c.replace ? 'replace (destroy and recreate)' : 'update'} ${esc(p.address)}</b>` : p.kind === 'destroy' ? `Terraform will <b>destroy ${esc(p.address)}</b>` : (p.addresses || []).length > 1 ? `Terraform will create <b>${p.addresses.length} resources</b>` : `Terraform will create <b>${esc(p.address)}</b>`}${(p.summary && p.summary.unexpected.length) ? ', plus the other changes listed in the plan' : ''}. This changes the live account.</p>
   ${p.cloud ? `<p class="tagline">${p.kind === 'destroy' ? 'This also deletes the VMs and the network it created in your cloud account.' : 'This also creates the VMs and their network in your cloud account, which your cloud provider bills.'}</p>` : ''}
+  ${p.cloud && p.kind === 'destroy' ? '<label class="radio-line keepcfg"><input type="checkbox" id="keepCfg" checked><span><b>Keep its config in Saved so I can deploy it again</b><span class="hint">The values it was deployed with stay under Write › Saved, marked Destroyed, with Deploy again. Untick to forget them.</span></span></label>' : ''}
   ${p.ha ? '<p class="tagline st-warn">HA applies in steps and takes about 20–30 minutes. Each step is checked against this plan; anything this plan doesn’t list stops the run.</p>' : ''}
   ${prod ? `<div class="field"><label for="confirmName">This is a Production account. Type <b>${esc(a.name)}</b> to confirm.</label><input id="confirmName" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(a.name)}"></div>` : ''}</div>
   <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn danger" id="applyBtn" data-act="m-apply"${prod ? ' disabled' : ''}>Apply to ${esc(a.name)}</button></div>`;
 }
 async function wApply() {
-  const confirm = ($('confirmName') || {}).value || '';
+  const confirm = ($('confirmName') || {}).value || '', keepConfig = !!($('keepCfg') || {}).checked;
   closeModal();
   S.wbusy = 'Applying… Terraform is making the change in Cato.'; render();
   try {
-    const r = await api('POST', '/api/tf/apply', { acct: S.acct, key: S.key, runId: S.plan.runId, confirm });
+    const r = await api('POST', '/api/tf/apply', { acct: S.acct, key: S.key, runId: S.plan.runId, confirm, keepConfig });
     if (r.job) { S.plan = null; return followJob(S.acct); }
     S.applied = r; S.plan = null; if (S.applied.kind === 'update' && S.applied.ok && S.wEdit) S.wEdit.done = true;
   }
   catch (e) { S.wErr = e.message; }
-  S.wbusy = null; S.tfstate = null; render(); loadResources();
+  S.wbusy = null; S.tfstate = null; if (typeof loadSaved === 'function' && S.saved) await loadSaved(true); render(); loadResources();
 }
 // HA vSocket applies run on the server as a job with steps; the page follows it.
 const HA_MARK = { wait: '·', run: '…', done: '✓', skip: '–', warn: '!', fail: '✕' };
@@ -805,7 +807,7 @@ async function followJob(acctId) {
     if (j.done) { if (S.acct === acctId) { S.applied = j.result; S.wjobLast = j; } break; }
     await new Promise(ok => setTimeout(ok, 3000));
   }
-  S.wjobFollowing = null; S.wjob = null; S.wbusy = null; S.tfstate = null; render(); loadResources();
+  S.wjobFollowing = null; S.wjob = null; S.wbusy = null; S.tfstate = null; if (typeof loadSaved === 'function' && S.saved) await loadSaved(true); render(); loadResources();
 }
 
 /* ---------- setup + history ---------- */

@@ -275,6 +275,64 @@ function moduleVars(dir) {
     assert.ok(!fs.existsSync(path.join(DATA, 'tf', '9767', 'cloud', 'aws_ha')));
   });
 
+  // ---------- saved configs ----------
+  const cvals = { ...awsValues, site_name: 'Saved Ohio', vpc_network_range: '10.70.0.0/16', subnet_range_mgmt: '10.70.1.0/24', subnet_range_wan: '10.70.2.0/24', subnet_range_lan: '10.70.3.0/24', mgmt_eni_ip: '10.70.1.5', wan_eni_ip: '10.70.2.5', lan_eni_ip: '10.70.3.5' };
+  let cfg;
+  await t('saved configs: save a form under a name; names are unique; another account doesn\'t see it', async () => {
+    let r = await api('POST', '/api/configs', { acct: '9767', kind: 'cloud', type: 'aws-vpc', typeName: 'AWS vSocket, new VPC', name: 'Ohio lab', notes: 'n', label: 'aws_saved', credId: awsHa.id, values: cvals, scope: 'account', keepUpdated: true });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.j)); cfg = r.j;
+    assert.strictEqual(cfg.acct, '9767'); assert.strictEqual(cfg.values.vpc_network_range, '10.70.0.0/16'); assert.match(cfg.history[0].what, /Saved as/);
+    r = await api('POST', '/api/configs', { acct: '9767', kind: 'cloud', type: 'aws-vpc', name: 'ohio LAB', values: {} }); assert.strictEqual(r.status, 400); assert.match(r.j.error, /already exists/);
+    r = await api('POST', '/api/configs', { acct: '9767', kind: 'nope', type: 'x', name: 'y' }); assert.strictEqual(r.status, 400);
+    const l = (await api('GET', '/api/configs?acct=9767')).j.find(c => c.id === cfg.id); assert.deepStrictEqual(l.status, { deployed: false });
+    assert.ok(!(await api('GET', '/api/configs?acct=1111')).j.some(c => c.id === cfg.id));
+    assert.ok(JSON.parse(fs.readFileSync(path.join(DATA, 'configs.json'), 'utf8')).length >= 1);
+  });
+  await t('saved configs: a plan from one records the deploy and takes the deployed values', async () => {
+    const changed = { ...cvals, ebs_disk_size: '40' };
+    const p = (await api('POST', '/api/cloud/plan', { acct: '9767', key: key.id, module: 'aws-vpc', name: 'aws_saved', cred: awsHa.id, values: changed, configId: cfg.id, form: { values: changed, other: {}, label: 'aws_saved', credId: awsHa.id } })).j;
+    assert.ok(p.ok, p.output);
+    const r = (await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId })).j; assert.ok(r.ok, r.output);
+    const c = (await api('GET', '/api/configs?acct=9767')).j.find(x => x.id === cfg.id);
+    assert.ok(c.lastDeployed); assert.strictEqual(c.values.ebs_disk_size, '40'); assert.strictEqual(c.status.deployed, true); assert.match(c.history.pop().what, /Deployed: .*aws_saved; saved values updated/);
+  });
+  await t('saved configs: destroying marks it Destroyed; destroying one without a config keeps its values (unless unticked)', async () => {
+    let p = (await api('POST', '/api/cloud/plan-destroy', { acct: '9767', key: key.id, name: 'aws_saved' })).j; assert.ok(p.ok, p.output);
+    let r = (await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId, keepConfig: true })).j; assert.ok(r.ok, r.output);
+    let list = (await api('GET', '/api/configs?acct=9767')).j, c = list.find(x => x.id === cfg.id);
+    assert.ok(c.lastDestroyed && !c.status.deployed); assert.strictEqual(list.filter(x => x.label === 'aws_saved').length, 1, 'no second copy when one exists');
+    // aws_ha2 has no saved config: keep it
+    p = (await api('POST', '/api/cloud/plan-destroy', { acct: '9767', key: key.id, name: 'aws_ha2' })).j; assert.ok(p.ok, p.output);
+    r = (await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId, keepConfig: true })).j; assert.ok(r.ok, r.output);
+    list = (await api('GET', '/api/configs?acct=9767')).j; c = list.find(x => x.label === 'aws_ha2');
+    assert.ok(c && c.auto && c.kind === 'cloud' && c.type === 'aws-ha-vpc' && c.name === 'AWS Lab HA 2', JSON.stringify(c));
+    assert.strictEqual(c.values.subnet_range_lan_secondary, '10.20.13.0/24'); assert.ok(c.lastDestroyed); assert.strictEqual(c.credId, awsHa.id);
+    // unticked: nothing kept
+    p = (await api('POST', '/api/cloud/plan-destroy', { acct: '9767', key: key.id, name: 'aws_ha3' })).j; assert.ok(p.ok, p.output);
+    r = (await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId })).j; assert.ok(r.ok, r.output);
+    assert.ok(!(await api('GET', '/api/configs?acct=9767')).j.some(x => x.label === 'aws_ha3'));
+  });
+  await t('saved configs: deploy again from a destroyed one, rename, any-account scope, duplicate, delete', async () => {
+    const p = (await api('POST', '/api/cloud/plan', { acct: '9767', key: key.id, module: 'aws-vpc', name: 'aws_saved', cred: awsHa.id, values: cfg.values, configId: cfg.id, form: { values: cvals, label: 'aws_saved', credId: awsHa.id } })).j;
+    assert.ok(p.ok, p.output);
+    await api('POST', '/api/tf/discard', { acct: '9767' });
+    let c = (await api('GET', '/api/configs?acct=9767')).j.find(x => x.id === cfg.id); assert.strictEqual(c.values.ebs_disk_size, '40', 'a discarded plan changes nothing');
+    let r = await api('POST', `/api/configs/${cfg.id}/edit`, { acct: '9767', name: 'Ohio lab v2', scope: 'any' }); assert.strictEqual(r.status, 200);
+    assert.ok((await api('GET', '/api/configs?acct=1111')).j.some(x => x.id === cfg.id && x.name === 'Ohio lab v2'));
+    r = await api('POST', `/api/configs/${cfg.id}/duplicate`, { acct: '9767' }); assert.strictEqual(r.j.name, 'Ohio lab v2 (copy)'); assert.strictEqual(r.j.acct, null);
+    r = await api('POST', `/api/configs/${cfg.id}/edit`, { acct: '9767', name: 'Ohio lab v2 (copy)' }); assert.strictEqual(r.status, 400);
+    r = await api('DELETE', `/api/configs/${r.j && cfg.id}?acct=9767`); assert.strictEqual(r.status, 200);
+    assert.ok(!(await api('GET', '/api/configs?acct=9767')).j.some(x => x.id === cfg.id));
+    assert.strictEqual((await api('DELETE', `/api/configs/${cfg.id}?acct=9767`)).status, 404);
+  });
+  await t('saved configs: single resources and template runs are Deployed while their file has resources in state', async () => {
+    const configs = require('../server/configs');
+    const view = { groups: [{ file: 'res_br1.tf.json', resources: [{ address: 'cato_socket_site.br1', status: 'ok' }] }, { file: 'dep_run1.tf.json', resources: [{ address: 'cato_socket_site.run1_site', status: 'not-in-state' }] }], clouds: [] };
+    assert.strictEqual(configs.statusOf({ kind: 'single', type: 'cato_socket_site', label: 'br1' }, view).deployed, true);
+    assert.strictEqual(configs.statusOf({ kind: 'single', type: 'cato_wan_interface', label: 'br1' }, view).deployed, false);
+    assert.strictEqual(configs.statusOf({ kind: 'template', type: 't', label: 'run1' }, view).deployed, false);
+  });
+
   app.kill(); mc.srv.close(); clouds.close();
   console.log(`\n${pass} passed, ${failN} failed\n`);
   if (failN) { console.log(log.slice(-2000)); process.exit(1); }

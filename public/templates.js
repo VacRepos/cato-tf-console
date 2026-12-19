@@ -387,7 +387,7 @@ function templateRunHTML() {
       ${pre.length ? `<details class="more" data-ro="${esc(it.label)}:pre"${R['open_' + it.label + ':pre'] ? ' open' : ''}><summary>Prefilled by the template (${pre.length})</summary><div class="form-grid">${groupedFieldsHTML(pre, errs, form)}</div></details>` : ''}
       ${opt.length ? `<details class="more" data-ro="${esc(it.label)}:opt"${R['open_' + it.label + ':opt'] ? ' open' : ''}><summary>Other optional settings (${opt.length})</summary><div class="form-grid">${groupedFieldsHTML(opt, errs, form)}</div></details>` : ''}</div>`;
   }).join('');
-  const body = `<section class="pane form" aria-label="Run values"><div class="pane-h"><div><div class="eyebrow">Template</div><h2>${esc(t.name)}</h2></div><button class="btn ghost sm" data-act="tpl-open" data-id="${t.id}">Edit template</button></div>
+  const body = `<section class="pane form" aria-label="Run values"><div class="pane-h"><div><div class="eyebrow">Template</div><h2>${esc(t.name)}</h2></div><div class="btn-row tight">${savedToolsHTML()}<button class="btn ghost sm" data-act="tpl-open" data-id="${t.id}">Edit template</button></div></div>${savedBannerHTML()}
     ${t.description ? `<p class="tagline">${esc(t.description)}</p>` : ''}
     ${linkCallout}
     <div class="form-tools"><div class="inmode" role="group" aria-label="How values are entered"><span class="inmode-l">Values from</span><button data-act="trun-input" data-v="manual" aria-pressed="${!csv}">Manual form</button><button data-act="trun-input" data-v="csv" aria-pressed="${csv}">CSV file</button></div></div>
@@ -489,7 +489,7 @@ async function tPlan() {
     name = R.name;
   }
   S.wbusy = `Running terraform plan for ${resources.length} resource${resources.length === 1 ? '' : 's'}…`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
-  try { const r = await api('POST', '/api/tf/plan-run', { acct: S.acct, key: S.key, name, resources, meta: { template: t.id, templateName: t.name, rows } }); if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`; }
+  try { const r = await api('POST', '/api/tf/plan-run', { acct: S.acct, key: S.key, name, resources, meta: { template: t.id, templateName: t.name, rows }, ...savedPlanExtra() }); if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`; }
   catch (e) { S.wErr = e.message; }
   S.wbusy = null; render();
 }

@@ -2,6 +2,15 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.5.4 — 2026-12-18
+- **Saved configs.** Every Write form (a single resource, a cloud vSocket site, or a template run) has a **Save config…** button. Name what you typed, add notes, and save it for this account only or for any account. Nothing secret is saved: keys, passwords and pre-shared keys are left out, and cloud credentials are saved by name.
+- Write has a new **Saved** tab next to Resource and Template. Each saved config shows whether it's deployed now (worked out from the account's state), its values and its history, with Rename, Duplicate and Delete. **Deploy again…** opens the form with its values; nothing changes until you plan and apply.
+- A form opened from (or saved as) a config shows where it came from, with **Save** (put the form's values into it) and **Save as new…**. With "keep it up to date when I apply" on, a successful apply stores the values that were deployed.
+- Destroying a cloud vSocket site keeps its values in Saved (a box in the approval dialog, ticked by default), so it can be deployed again later.
+- Opened in another account, a config saved for any account leaves out site IDs, interface IDs and credentials for you to fill in.
+- Saved configs are in configs.json in the console's data folder, like state: updates don't touch them.
+- The Write list's first tab is now called Resource.
+
 ## 0.5.3 — 2026-12-18
 - **HA vSocket sites.** Cloud vSocket sites has a new section, High availability · two vSockets, with Cato's HA modules: AWS (new VPC or your VPC) and Azure (new VNet or your VNet). One Cato site gets a primary and a secondary vSocket; if the primary fails, the secondary takes over.
 - Cato's HA modules ran shell commands in the middle of the deployment (reboots with the AWS CLI, a curl call to the Cato API that adds the secondary with your API key on the command line, and sleeps of up to 8 minutes). The console does all of that itself and applies in steps: the primary, then it waits until Cato shows the primary connected, adds the secondary in Cato, creates the secondary, waits until it's connected, then adds routed ranges and the license. It shows each step while it runs (20–30 minutes). Every step is checked against the plan you approved: anything that plan didn't list stops the run.
