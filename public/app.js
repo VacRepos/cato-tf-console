@@ -23,12 +23,13 @@ const saved = (() => { try { return JSON.parse(localStorage.getItem('ctfc.ui') |
 const S = {
   st: null, catalog: null, schema: null,
   acct: saved.acct || null, key: saved.key || null, railMin: !!saved.railMin, catMin: !!saved.catMin, mode: 'read', view: 'run', selAcct: null,
-  readOp: 'query.entityLookup', values: {}, input: 'manual', csvText: '', csvName: '', search: '', openCats: { Common: true },
+  readOp: 'query.entityLookup', values: {}, input: 'manual', csvText: '', csvName: '', search: '', openCats: saved.openCats && typeof saved.openCats === 'object' ? saved.openCats : { Common: true },
   out: null, outTab: 'table', busy: null,
-  wType: null, wLabel: '', wvalues: {}, wother: {}, enums: null, geo: null, lookups: {}, rother: {}, readOpen: {}, picker: null, pickerQ: '', wsearch: '', plan: null, applied: null, wbusy: null, wErr: null, resources: null, ackUnexpected: false,
+  wType: typeof saved.wType === 'string' ? saved.wType : null, wLabel: '', wvalues: {}, wother: {}, enums: null, geo: null, lookups: {}, rother: {}, readOpen: {}, picker: null, pickerQ: '', wsearch: '', plan: null, applied: null, wbusy: null, wErr: null, resources: null, ackUnexpected: false,
   lockPop: false, keyTests: {}, history: null, setupLog: null, publicIp: null
 };
-function persist() { try { localStorage.setItem('ctfc.ui', JSON.stringify({ acct: S.acct, key: S.key, railMin: !!S.railMin, catMin: !!S.catMin })); } catch (e) { } }
+// Kept in this browser across uses: account and key, collapsed panes, which list groups are open, and the last Write resource.
+function persist() { try { localStorage.setItem('ctfc.ui', JSON.stringify({ acct: S.acct, key: S.key, railMin: !!S.railMin, catMin: !!S.catMin, openCats: S.openCats, wType: S.wType && !S.wEdit ? S.wType : saved.wType || null })); } catch (e) { } }
 
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -664,7 +665,7 @@ function writeCatalogHTML() {
   if (!items.length) return cloud || `<p class="muted">Nothing matches.</p>`;
   const groups = {}; items.forEach(x => (groups[x.group] = groups[x.group] || []).push(x));
   const CLOUD_GROUP = 'Cloud vSocket sites', names = Object.keys(groups); if (cloud) names.push(CLOUD_GROUP);
-  return names.sort((a, b) => a.localeCompare(b)).map(g => { if (g === CLOUD_GROUP) return cloud; const its = groups[g], open = q || (S.openCats['w:' + g] ?? its.some(x => x.t === S.wType));
+  return names.sort((a, b) => a.localeCompare(b)).map(g => { if (g === CLOUD_GROUP) return cloud; const its = groups[g], open = q || (S.openCats['w:' + g] ?? false);
     return `<div class="cat-group"><button class="cat-toggle" data-act="cat-toggle" data-v="w:${esc(g)}" aria-expanded="${!!open}"><span>${esc(g)}</span><span class="n">${its.length}</span></button>${open ? its.map(x => `<button class="cat-item" data-act="write-type" data-id="${x.t}" aria-current="${S.wType === x.t}" title="${esc(x.t)}"><span class="cat-name">${esc(x.name)}</span><span class="cat-op">${esc(x.t)}</span></button>`).join('') : ''}</div>`; }).join('');
 }
 function planLinesHTML(text) {
@@ -718,6 +719,8 @@ function writeViewHTML() {
   if (!canWrite()) return `<div class="page"><div class="locked"><b>Writing is locked for this key.</b><p>Pick a write (Edit) key for ${esc(acct(S.acct).name)} to plan changes.</p><button class="btn" data-act="ctx">Change key</button></div></div>`;
   if (S.wmode === 'template') return `<div class="run">${templateRunHTML()}</div>`;
   if (S.wmode === 'saved') return savedViewHTML();
+  if (S.wType && !String(S.wType).startsWith('cloud:') && !S.schema.resources[S.wType]) S.wType = null;
+  if (S.wType && String(S.wType).startsWith('cloud:') && !CloudModules.MODULES[S.wType.slice(6)]) S.wType = null;
   if (!S.wType) S.wType = Object.keys(S.schema.resources).sort().find(x => x === 'cato_socket_site') || Object.keys(S.schema.resources).sort()[0];
   if (typeof cloudWriteHTML === 'function' && String(S.wType).startsWith('cloud:') && !S.wEdit) return cloudWriteHTML();
   wantLookups();
@@ -857,6 +860,7 @@ function render() {
   const same = S._viewKey === viewKey(), m0 = $('main');
   const snap = same && m0 ? snapScroll(m0, S._formKey) : null, winY = same ? window.scrollY : 0, fsig = same ? focusSig(document.activeElement) : null;
   renderInner();
+  if (S.wType !== S._pType) { S._pType = S.wType; persist(); }
   const m1 = $('main');
   if (snap && m1) { restoreScroll(m1, snap, formKey()); if (winY) window.scrollTo(0, winY); }
   if (fsig && m1) { for (const e of m1.querySelectorAll('[data-act],[data-field],[data-multi]')) if (focusSig(e) === fsig) { e.focus({ preventScroll: true }); break; } }
@@ -979,7 +983,7 @@ const ACT = {
   'del-key': el => { const k = keyOf(el.dataset.id); openModal(confirmModal(`Remove key “${esc(k.label)}”?`, `The encrypted value is deleted from this computer. The key itself still works in Cato until you revoke it in the CMA.`, 'm-del-key', `data-id="${k.id}"`, true)); return false; },
   'm-del-key': async el => { await api('DELETE', '/api/keys/' + el.dataset.id); closeModal(); await refreshState(); toast('Key removed'); },
   'test-key': async el => { await testKey(el.dataset.id); return false; },
-  'cat-toggle': el => { const k = el.dataset.v; S.openCats[k] = el.getAttribute('aria-expanded') !== 'true'; if (k.startsWith('w:')) { const n = $('wcatalog'); if (n) n.innerHTML = writeCatalogHTML(); } else { const n = $('catalog'); if (n) n.innerHTML = catalogHTML(); } return false; },
+  'cat-toggle': el => { const k = el.dataset.v; S.openCats[k] = el.getAttribute('aria-expanded') !== 'true'; persist(); if (k.startsWith('w:')) { const n = $('wcatalog'); if (n) n.innerHTML = writeCatalogHTML(); } else { const n = $('catalog'); if (n) n.innerHTML = catalogHTML(); } return false; },
   'read-op': el => { S.readOp = el.dataset.id; S.values = {}; S.rother = {}; S.readErrs = {}; S.out = null; S.csvText = ''; S.csvName = ''; },
   input: el => { if (S.input === el.dataset.v) return false; S.input = el.dataset.v; S.out = null; if (S.input === 'csv') toast('CSV is required to continue. Generate the CSV, fill it in and upload it.'); },
   'csv-gen': () => { const o = curOp(); download(opInfo(o).id.replace(/\./g, '_') + '_template.csv', genReadCSV(o), 'text/csv'); toast('Downloaded the CSV template. Fill in one row per run, then upload it.'); return false; },

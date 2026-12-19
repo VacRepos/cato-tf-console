@@ -121,7 +121,7 @@ function cloudCatalogHTML(q) {
   const pick = ids => ids.map(id => ({ id, m: CM.MODULES[id] })).filter(x => !q || `${x.m.title} ${x.m.short} vsocket cloud ${x.m.cloud} ${cloudName(x.m.cloud)}${x.m.ha ? ' ha high availability secondary' : ''}`.toLowerCase().includes(q));
   const one = pick(CM.ORDER), ha = pick(CM.HA_ORDER), n = one.length + ha.length;
   if (!n) return '';
-  const open = q || (S.openCats['w:cloud'] ?? (isCloudType(S.wType) || true));
+  const open = q || (S.openCats['w:cloud'] ?? false);
   const item = x => `<button class="cat-item" data-act="cloud-type" data-id="${x.id}" aria-current="${S.wType === 'cloud:' + x.id}"><span class="cat-name">${esc(x.m.short)} <span class="cbadge sm c-${x.m.cloud}">${CLOUD_ICON[x.m.cloud]}</span></span><span class="cat-op">${esc(x.m.root)}</span></button>`;
   return `<div class="cat-group cloud-group"><button class="cat-toggle" data-act="cat-toggle" data-v="w:cloud" aria-expanded="${!!open}"><span>Cloud vSocket sites</span><span class="n">${n}</span></button>${open ? `<p class="cg-note">Each one deploys vSocket VMs in your cloud and their Cato site. “+ new” also builds the network around them; “in your” uses a network you already have.</p>
     ${one.length ? `<div class="cg-sub">One vSocket</div>${one.map(item).join('')}` : ''}

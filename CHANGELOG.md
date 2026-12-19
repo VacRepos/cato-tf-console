@@ -2,6 +2,10 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.5.5 — 2026-12-18
+- **Save config** stands out: a solid button with an icon at the top of every Write form.
+- The groups in Write's resource list (Cloud vSocket sites, Sites, …) start collapsed. The console remembers which ones you opened, and the last resource you picked, the next time you use it (kept in this browser).
+
 ## 0.5.4 — 2026-12-18
 - **Saved configs.** Every Write form (a single resource, a cloud vSocket site, or a template run) has a **Save config…** button. Name what you typed, add notes, and save it for this account only or for any account. Nothing secret is saved: keys, passwords and pre-shared keys are left out, and cloud credentials are saved by name.
 - Write has a new **Saved** tab next to Resource and Template. Each saved config shows whether it's deployed now (worked out from the account's state), its values and its history, with Rename, Duplicate and Delete. **Deploy again…** opens the form with its values; nothing changes until you plan and apply.
