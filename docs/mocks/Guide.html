@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud setup guide · Cato TF Console mock</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0c0f15}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+code{font-family:'IBM Plex Mono',monospace;font-size:12.5px;background:#0c0f15;border:1px solid #232b3a;border-radius:4px;padding:1px 5px}
+</style>
+
+<style>.mock-bar{font:13px 'IBM Plex Sans',system-ui,sans-serif;background:#000;color:#939db1;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mock-bar b{color:#e7eaf0;margin-right:8px}.mock-bar a{color:#7dd3fc}.mock-bar a[aria-current]{color:#fff;font-weight:700;text-decoration:none}#mock-root{overflow-x:auto}</style>
+</head>
+<body>
+<div class="mock-bar"><b>MOCK, not the app</b><a href="index.html">All screens</a> · <a href="Main.html">Accounts &amp; keys</a> · <a href="AddCredential.html">Add cloud credentials (AWS / Azure / GCP)</a> · <a href="Sites.html">Write › Sites</a> · <a href="Guide.html" aria-current=page>Cloud setup guide (in the app)</a> · <a href="WriteHA.html">Write</a> · <a href="Saved.html">Saved configs</a> · <a href="SaveModal.html">Save config, and keeping it when you destroy</a></div>
+<template id="mock-template">
+<div style="width: 1100px; min-height: 1180px; box-sizing: border-box; padding: 28px 32px; background: #0c0f15; color: #e7eaf0; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.55; display: flex; flex-direction: column; gap: 18px">
+  <div style="display: flex; flex-direction: column; gap: 2px">
+    <div style="font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">SETUP › CLOUD GUIDE</div>
+    <h1 style="margin: 0; font-size: 26px; line-height: 1.2">What each cloud needs for a vSocket site</h1>
+    <span style="color: #b8c0cf">Do the first part once per cloud account. After that, every deployment only asks for the values in part 3.</span>
+  </div>
+
+  <div role="tablist" aria-label="Cloud" style="display: flex; gap: 6px">
+    <sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+      <button type="button" role="tab" aria-selected="{{t.on}}" onClick="{{t.pick}}" style="{{t.style}}">{{t.label}}</button>
+    </sc-for>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+    <section style="grid-column: span 2; display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 12px; border: 1px solid #232b3a; background: #131821">
+      <h2 style="margin: 0; font-size: 16px">1 · In your {{g.cloud}} account, once</h2>
+      <sc-for list="{{g.once}}" as="s" hint-placeholder-count="4">
+        <div style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px">
+          <span style="width: 24px; height: 24px; border-radius: 50%; background: #0c4a6e; color: #e0f2fe; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700">{{s.n}}</span>
+          <div style="display: flex; flex-direction: column; gap: 2px"><b>{{s.t}}</b><span style="color: #b8c0cf; font-size: 13.5px">{{s.d}}</span><sc-if value="{{s.cmd}}" hint-placeholder-val="{{false}}"><code style="align-self: flex-start; margin-top: 4px">{{s.cmd}}</code></sc-if></div>
+        </div>
+      </sc-for>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 8px; padding: 18px; border-radius: 12px; border: 1px solid #232b3a; background: #131821">
+      <h2 style="margin: 0; font-size: 16px">2 · What the console stores</h2>
+      <span style="font-size: 13px; color: #939db1">Accounts &amp; keys › your account › Cloud credentials. Encrypted like your API keys.</span>
+      <sc-for list="{{g.store}}" as="x" hint-placeholder-count="4">
+        <div style="display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid #232b3a; padding: 5px 0; font-size: 13.5px"><span>{{x.k}}</span><span style="color: #939db1; text-align: right">{{x.v}}</span></div>
+      </sc-for>
+      <span style="font-size: 12.5px; color: #939db1">{{g.test}}</span>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 8px; padding: 18px; border-radius: 12px; border: 1px solid #232b3a; background: #131821">
+      <h2 style="margin: 0; font-size: 16px">3 · What each deployment asks for</h2>
+      <sc-for list="{{g.ask}}" as="x" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 1px; padding: 4px 0"><b style="font-size: 13.5px">{{x.k}}</b><span style="font-size: 13px; color: #b8c0cf">{{x.v}}</span></div>
+      </sc-for>
+    </section>
+
+    <section style="grid-column: span 2; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 12px; border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.06)">
+      <h2 style="margin: 0; font-size: 15px; color: #fbbf24">Good to know</h2>
+      <sc-for list="{{g.know}}" as="x" hint-placeholder-count="3">
+        <span style="font-size: 13.5px; color: #e7eaf0">• {{x}}</span>
+      </sc-for>
+    </section>
+  </div>
+</div>
+</template>
+<div id="mock-root"></div>
+<script>// Small stand-in for the design canvas runtime, so a mock opens as a plain page.
+(function () {
+  window.DCLogic = class { constructor(p) { this.props = p || {}; this.state = {}; }
+    setState(s) { this.state = Object.assign({}, this.state, s); render(); } renderVals() { return {}; } };
+  const one = /^\{\{\s*([\w.]+)\s*\}\}$/, many = /\{\{\s*([\w.]+)\s*\}\}/g;
+  const get = (scope, path) => { if (path === 'true') return true; if (path === 'false') return false;
+    return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), scope); };
+  const text = (s, scope) => s.replace(many, (_, p) => { const v = get(scope, p); return v == null ? '' : String(v); });
+  function walk(node, scope, out) {
+    if (node.nodeType === 3) { out.appendChild(document.createTextNode(text(node.data, scope))); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (tag === 'sc-for') {
+      const m = one.exec(node.getAttribute('list') || ''); const list = m ? get(scope, m[1]) : [];
+      const as = node.getAttribute('as') || 'item';
+      (Array.isArray(list) ? list : []).forEach((it, i) => { const s = Object.assign({}, scope, { [as]: it, index: i });
+        node.childNodes.forEach((c) => walk(c, s, out)); });
+      return;
+    }
+    if (tag === 'sc-if') {
+      const m = one.exec(node.getAttribute('value') || ''); if (m && get(scope, m[1])) node.childNodes.forEach((c) => walk(c, scope, out));
+      return;
+    }
+    const el = node.namespaceURI === 'http://www.w3.org/2000/svg' ? document.createElementNS(node.namespaceURI, tag) : document.createElement(tag);
+    for (const a of node.attributes) {
+      if (a.name.startsWith('hint-')) continue;
+      const m = one.exec(a.value);
+      if (/^on/.test(a.name)) { if (m) { const f = get(scope, m[1]); if (typeof f === 'function') el.addEventListener(a.name.slice(2), f); } continue; }
+      if (m) { const v = get(scope, m[1]); if (v === false || v == null) continue; el.setAttribute(a.name, v === true ? '' : String(v)); }
+      else el.setAttribute(a.name, text(a.value, scope));
+    }
+    const kids = tag === 'template' ? node.content : node;
+    kids.childNodes.forEach((c) => walk(c, scope, el));
+    out.appendChild(el);
+  }
+  let comp, root, tpl;
+  function render() { const f = document.createDocumentFragment(); const scope = comp.renderVals();
+    tpl.content.childNodes.forEach((c) => walk(c, scope, f)); root.replaceChildren(f); }
+  window.addEventListener('DOMContentLoaded', () => {
+    tpl = document.getElementById('mock-template'); root = document.getElementById('mock-root');
+    comp = new window.Component({}); render(); });
+})();
+</script>
+<script>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { cloud: 'aws' }; }
+  renderVals() {
+    const c = this.state.cloud;
+    const G = {
+      aws: { cloud: 'AWS',
+        once: [
+          { n: 1, t: 'Subscribe to the Cato vSocket image', d: 'AWS Marketplace › Discover products › “Cato Networks Virtual Socket” › View purchase options › Subscribe. Without it the VM can’t be launched.' },
+          { n: 2, t: 'Make an IAM user for deployments', d: 'Not your admin user. It needs rights to create VPCs, subnets, internet gateways, route tables, security groups, network interfaces, Elastic IPs, EC2 instances and encrypted EBS volumes, and to reboot instances.' },
+          { n: 3, t: 'Create an access key for that user', d: 'IAM › Users › cato-deployer › Security credentials › Create access key. Copy the key ID and secret straight into the console.' },
+          { n: 4, t: 'Have an EC2 key pair and free Elastic IPs in the region', d: 'The module asks for an existing key pair by name. Each vSocket uses 2 Elastic IPs; the default limit is 5 per region.' } ],
+        store: [{ k: 'Access key ID', v: 'AKIA…, last 4 shown' }, { k: 'Secret access key', v: 'never shown again' }, { k: 'Session token', v: 'only for temporary keys' }, { k: 'Default region', v: 'e.g. us-east-2' }],
+        test: 'Test asks AWS who the key belongs to, then checks the Marketplace image, key pairs and Elastic IPs in the region. It creates nothing.',
+        ask: [{ k: 'New VPC', v: 'Region, site name and type, VPC range, management/WAN/LAN subnets, the vSocket’s LAN IP, allowed inbound ranges, instance type, key pair.' }, { k: 'Existing VPC', v: 'Region, site name and type, VPC, the three network interfaces (management, WAN, LAN), LAN subnet and LAN IP, instance type, key pair.' }, { k: 'Optional', v: 'License ID, routed networks behind the vSocket.' }],
+        know: ['AWS keeps the first 4 addresses of every subnet: the vSocket’s LAN IP can’t be one of them.', 'AWS sites have no VLAN or DHCP ranges.', 'Cato’s module reboots the VM once with the AWS CLI. The console does that step itself, so you don’t need the AWS CLI installed.'] },
+      azure: { cloud: 'Azure',
+        once: [
+          { n: 1, t: 'Accept the Cato vSocket image terms', d: 'Once per subscription, in Cloud Shell or the Azure CLI. Without it the VM can’t be created.', cmd: 'az vm image terms accept --publisher catonetworks --offer cato_socket --plan public-cato-socket' },
+          { n: 2, t: 'Register an app (service principal)', d: 'Microsoft Entra ID › App registrations › New registration, e.g. “cato-vsocket-deploy”.' },
+          { n: 3, t: 'Give it Contributor', d: 'On the subscription, or only on the resource group you deploy into (then the console can’t create new resource groups).' },
+          { n: 4, t: 'Create a client secret', d: 'The app › Certificates & secrets › New client secret. Note when it expires: the console warns you 30 days before.' } ],
+        store: [{ k: 'Tenant ID', v: 'last 4 shown' }, { k: 'Subscription ID', v: 'last 4 shown' }, { k: 'Client (application) ID', v: 'last 4 shown' }, { k: 'Client secret', v: 'never shown again' }, { k: 'Secret expiry date', v: 'for the reminder' }],
+        test: 'Test signs in with the secret, reads the subscription and your role on it, and checks the image terms. It creates nothing.',
+        ask: [{ k: 'New VNet', v: 'Region, resource group (new or existing), VNet range, management/WAN/LAN subnets, the vSocket’s LAN IP, VM size, WAN bandwidth up and down.' }, { k: 'Existing VNet', v: 'Region, resource group, the three NICs by name (management, WAN, LAN), native range, LAN IP, VM size, bandwidth.' }, { k: 'Optional', v: 'License ID, routed networks, static range translation.' }],
+        know: ['Cato recommends applying Azure deployments one change at a time (Terraform parallelism 1); the console does that for you.', 'The module makes a random admin user and password for the VM; Terraform keeps them in its state, which the console encrypts.', 'Client secrets expire. A deployment can’t be changed or destroyed with an expired secret: replace it first.'] },
+      gcp: { cloud: 'Google Cloud',
+        once: [
+          { n: 1, t: 'Turn on the Compute Engine API', d: 'In the project you deploy into: APIs & Services › Enable APIs › Compute Engine API.' },
+          { n: 2, t: 'Make a service account for deployments', d: 'IAM & Admin › Service accounts › Create, e.g. “cato-deployer”. It needs rights to create networks, subnets, addresses, firewall rules, disks and VMs (Compute Admin covers it).' },
+          { n: 3, t: 'Create a JSON key for it', d: 'The service account › Keys › Add key › JSON. Upload the file to the console, then delete your downloaded copy.' } ],
+        store: [{ k: 'Service account key', v: 'whole JSON file, never shown again' }, { k: 'Project ID', v: 'read from the key' }, { k: 'Default region', v: 'e.g. us-central1' }],
+        test: 'Test signs in with the key, reads the project, and checks the API is on and the Cato image can be read. It creates nothing.',
+        ask: [{ k: 'New VPCs', v: 'Region and zone, site name and type, management/WAN/LAN subnets, LAN IP, machine type, who may reach the management port.' }, { k: 'Existing VPCs', v: 'Region and zone, the three networks and subnets, LAN IP, machine type.' }, { k: 'Optional', v: 'License ID, labels, firewall rules on or off.' }],
+        know: ['GCP comes after AWS and Azure in the console.', 'The vSocket image comes from Cato’s own public image project; nothing to subscribe to.', 'Cato’s module waits with a shell “sleep” before destroying; the console handles waits itself so it works on Windows.'] }
+    }[c];
+    const tabs = [['aws', 'AWS'], ['azure', 'Azure'], ['gcp', 'Google Cloud']].map(([id, label]) => ({ label, on: c === id ? 'true' : 'false', pick: () => this.setState({ cloud: id }),
+      style: 'padding: 9px 18px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid ' + (c === id ? '#7dd3fc' : '#2f3a4d') + '; background: ' + (c === id ? '#0c4a6e' : '#131821') + '; color: ' + (c === id ? '#e0f2fe' : '#b8c0cf') }));
+    return { tabs, g: G };
+  }
+}
+
+window.Component = Component;</script>
+</body>
+</html>

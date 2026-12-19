@@ -104,7 +104,7 @@ function envFor(c, region) {
     Object.assign(env, { GOOGLE_CREDENTIALS: s.keyJson, GOOGLE_PROJECT: k.project_id, GOOGLE_APPLICATION_CREDENTIALS: null });
     hide.push(k.private_key, s.keyJson, ...String(k.private_key || '').split('\n').filter(l => l.length > 20));
   }
-  return { env, hide: hide.filter(Boolean), project: c.cloud === 'gcp' ? JSON.parse(s.keyJson).project_id : null };
+  return { env, hide: hide.filter(Boolean), project: c.cloud === 'gcp' ? JSON.parse(s.keyJson).project_id : null, subscriptionId: c.cloud === 'azure' ? s.subscriptionId : null };
 }
 
 /* ---------- talking to the clouds (Node built-ins only) ---------- */
@@ -168,14 +168,19 @@ async function testAws(s, region) {
     keyPairs = xmlAll(await awsQuery(s, ...EC2(region), { Action: 'DescribeKeyPairs', Version: '2016-11-15' }), 'keyName');
     checks.push(keyPairs.length ? { ok: true, what: `${keyPairs.length} key pair${keyPairs.length === 1 ? '' : 's'} in ${region}.`, detail: keyPairs.slice(0, 6).join(', ') + (keyPairs.length > 6 ? ', …' : '') } : { ok: false, what: `No EC2 key pair in ${region}.`, detail: 'Create one in EC2 › Key pairs before deploying.' });
   } catch (e) { checks.push({ ok: null, what: 'Couldn’t list key pairs.', detail: e.message }); }
+  let zones = null, eipFree = null;
+  try {
+    const az = await awsQuery(s, ...EC2(region), { Action: 'DescribeAvailabilityZones', Version: '2016-11-15', 'Filter.1.Name': 'state', 'Filter.1.Value.1': 'available', 'Filter.2.Name': 'zone-type', 'Filter.2.Value.1': 'availability-zone' });
+    zones = xmlAll(az, 'zoneName');
+  } catch (e) { }
   try {
     const used = xmlAll(await awsQuery(s, ...EC2(region), { Action: 'DescribeAddresses', Version: '2016-11-15' }), 'allocationId').length;
     let limit = 5, note = ' (the default limit; your limit couldn’t be read)';
     try { const q = await awsJson(s, region, 'servicequotas', `servicequotas.${region}.amazonaws.com`, 'ServiceQuotasV20190624.GetServiceQuota', { ServiceCode: 'ec2', QuotaCode: 'L-0263D0A3' }); if (q && q.Quota && q.Quota.Value) { limit = q.Quota.Value; note = ''; } } catch (e) { }
-    const free = limit - used;
-    checks.push(free >= 2 ? { ok: true, what: `Elastic IPs: ${used} of ${limit} in use${note}.`, detail: 'A new VPC deployment needs 2.' } : { ok: null, what: `Elastic IPs: ${used} of ${limit} in use${note}.`, detail: 'A new VPC deployment needs 2. Free some or ask AWS for a higher limit.' });
+    const free = limit - used; eipFree = free;
+    checks.push(free >= 2 ? { ok: true, what: `Elastic IPs: ${used} of ${limit} in use${note}.`, detail: `A new VPC deployment needs 2, an HA one 4.${free < 4 ? ` ${free} free: enough for one vSocket, not for HA.` : ''}` } : { ok: null, what: `Elastic IPs: ${used} of ${limit} in use${note}.`, detail: 'A new VPC deployment needs 2, an HA one 4. Free some or ask AWS for a higher limit.' });
   } catch (e) { checks.push({ ok: null, what: 'Couldn’t count Elastic IPs.', detail: e.message }); }
-  return { who, checks, lists: { keyPairs }, message: `AWS account ${account} as ${who.user}` };
+  return { who, checks, lists: { keyPairs, zones, eipFree }, message: `AWS account ${account} as ${who.user}` };
 }
 
 async function azureToken(s) {

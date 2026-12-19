@@ -68,4 +68,30 @@ async function testKey(account, apiKey, parentId) {
   return { ok: false, ms: r.ms, message: `Cato refused this key for account ${account.id}: ${cato} Check three things: the account ID is right, the key was made in this account${parentId ? ' or its reseller' : ''}, and your public IP is on the key's allowlist.` };
 }
 
-module.exports = { REGIONS, CATALOG, endpointFor, runQuery, testKey, prepare };
+// HA vSocket sites. Cato's HA modules add the secondary vSocket with a curl call to these two
+// mutations; the console sends them itself (write key only, and only while applying an HA plan you approved).
+const HA_SITE_Q = 'query ctfcHaSite($accountID: ID, $siteIDs: [ID!]) { accountSnapshot(accountID: $accountID) { sites(siteIDs: $siteIDs) { id connectivityStatus info { sockets { serial isPrimary } } devices { connected socketInfo { serial isPrimary } } } } }';
+const HA_ADD = {
+  aws: ['siteAddSecondaryAwsVSocket', 'mutation siteAddSecondaryAwsVSocket($accountId: ID!, $input: AddSecondaryAwsVSocketInput!) { site(accountId: $accountId) { addSecondaryAwsVSocket(input: $input) { id } } }'],
+  azure: ['siteAddSecondaryAzureVSocket', 'mutation siteAddSecondaryAzureVSocket($accountId: ID!, $input: AddSecondaryAzureVSocketInput!) { site(accountId: $accountId) { addSecondaryAzureVSocket(input: $input) { id } } }']
+};
+const errText = r => (r.errors || []).map(e => e.message).join('; ') || `HTTP ${r.status}`;
+// What Cato knows about an HA site: is it connected, and which vSockets are registered and connected.
+async function haSite(account, apiKey, siteId) {
+  const r = await gql(endpointFor(account), apiKey, HA_SITE_Q, { accountID: String(account.id), siteIDs: [String(siteId)] }, 'ctfcHaSite');
+  if (!r.ok) throw new Error(`Cato didn't answer about site ${siteId}: ${errText(r)}`);
+  const s = ((r.data && r.data.accountSnapshot && r.data.accountSnapshot.sites) || [])[0];
+  if (!s) return { found: false, connected: false, primary: null, secondary: null };
+  const sockets = (s.info && s.info.sockets) || [], devices = s.devices || [];
+  const one = primary => { const k = sockets.find(x => !!x.isPrimary === primary); if (!k) return null; const d = devices.find(x => x.socketInfo && x.socketInfo.serial === k.serial); return { serial: k.serial, connected: !!(d && d.connected) }; };
+  return { found: true, connected: String(s.connectivityStatus || '').toLowerCase() === 'connected', primary: one(true), secondary: one(false) };
+}
+async function addSecondary(account, apiKey, kind, siteId, input) {
+  const [op, q] = HA_ADD[kind] || [];
+  if (!op) throw new Error('Unknown HA kind ' + kind);
+  const r = await gql(endpointFor(account), apiKey, q, { accountId: String(account.id), input: { ...input, site: { by: 'ID', input: String(siteId) } } }, op);
+  if (!r.ok) throw new Error(`Cato refused to add the secondary vSocket: ${errText(r)}`);
+  return r.data;
+}
+
+module.exports = { REGIONS, CATALOG, endpointFor, runQuery, testKey, prepare, haSite, addSecondary };

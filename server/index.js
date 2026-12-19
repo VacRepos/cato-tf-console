@@ -51,6 +51,7 @@ const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' 
 route('GET', '/api/state', () => ({
   version: VERSION, dataDir: store.DATA_DIR, secretStore: secrets.method(),
   accounts: db.accounts(), keys: db.keys().map(publicKey), clouds: clouds.all().map(clouds.publicCred),
+  jobs: Object.fromEntries([...jobs].filter(([, j]) => !j.done).map(([a, j]) => [a, { runId: j.runId, title: j.title }])),
   settings: { providerVersion: tf.DEFAULT_PROVIDER_VERSION, favCountries: ['US'], ...store.readJSON('settings.json', {}) },
   terraform: tf.tfVersion(), schema: tf.schemaSummary(), regions: cato.REGIONS, catalogSource: cato.CATALOG.source
 }));
@@ -194,7 +195,7 @@ function credFor(acctId, credId, region) {
   if (c.acct !== String(acctId)) throw httpErr(400, `Credentials “${c.name}” belong to another account.`);
   if (c.expires && c.expires < TODAY()) throw httpErr(400, `The client secret of “${c.name}” expired on ${c.expires}. Replace it under Accounts & keys.`);
   const e = clouds.envFor(c, region);
-  return { id: c.id, cloud: c.cloud, name: c.name, env: e.env, hide: e.hide, project: e.project };
+  return { id: c.id, cloud: c.cloud, name: c.name, env: e.env, hide: e.hide, project: e.project, subscriptionId: e.subscriptionId };
 }
 const cloudUsers = c => tf.cloudList(c.acct).filter(d => d.credId === c.id && d.resources.length).map(d => d.name);
 route('POST', '/api/clouds', b => {
@@ -245,6 +246,13 @@ route('POST', '/api/cloud/plan-destroy', async b => {
   return tf.planCloudDestroy({ account: ctx.account, url: ctx.url, token: ctx.token, name: d.name, cred });
 });
 
+route('POST', '/api/cloud/plan-resume', async b => {
+  const ctx = resolve(b.acct, b.key, true), d = tf.cloudList(ctx.account.id).find(x => x.name === b.name);
+  if (!d) throw httpErr(404, `There is no cloud deployment called ${b.name} in this account.`);
+  const cred = credFor(ctx.account.id, b.cred || d.credId, d.region);
+  return tf.planCloudResume({ account: ctx.account, url: ctx.url, token: ctx.token, name: d.name, cred });
+});
+
 // Templates: shared by all accounts. Each item is one Terraform resource with prefilled values.
 const TPL_ID = /^[a-z0-9]{6,24}$/;
 function cleanTemplate(t) {
@@ -274,11 +282,36 @@ route('DELETE', '/api/templates/:id', (b, p) => {
   store.writeJSON('templates.json', list.filter(x => x.id !== p.id));
   return { ok: true };
 });
+// HA vSocket applies take 20+ minutes, so they run as a job: the page polls /api/tf/job for each step.
+const jobs = new Map();
+const HA_STEPS = [['p1', 'Create the network, the Cato site and the primary vSocket'], ['r1', 'Reboot the primary once (AWS)'], ['w1', 'Wait for the primary to connect to Cato'], ['a2', 'Add the secondary vSocket in Cato'], ['p2', 'Create the secondary vSocket'], ['r2', 'Reboot the secondary once (AWS)'], ['w2', 'Wait for the secondary to connect'], ['p3', 'Add routed ranges and the license']];
+const publicJob = j => j && { runId: j.runId, title: j.title, started: j.started, ended: j.ended || null, done: !!j.done, steps: j.steps, result: j.done ? j.result : null, error: j.error || null };
+route('GET', '/api/tf/job', (b, p, url) => publicJob(jobs.get(String(url.searchParams.get('acct') || ''))) || { none: true });
 route('POST', '/api/tf/apply', async b => {
   const ctx = resolve(b.acct, b.key, true);
   if (ctx.account.env === 'PROD' && String(b.confirm || '').trim() !== ctx.account.name) throw httpErr(400, `Type the account name "${ctx.account.name}" to apply to Production.`);
   const pend = tf.pendingFor(ctx.account), cm = pend && pend.cloud ? (tf.cloudList(ctx.account.id).find(d => d.name === pend.cloud) || {}) : null;
   const cred = cm ? credFor(ctx.account.id, pend.credId || cm.credId, cm.region) : undefined;
+  if (pend && pend.runId === b.runId && tf.isHaPlan(ctx.account, pend)) {
+    const running = jobs.get(ctx.account.id);
+    if (running && !running.done) throw httpErr(409, 'An HA deployment is already being applied in this account.');
+    const job = { runId: b.runId, title: pend.address, started: new Date().toISOString(), steps: HA_STEPS.map(([id, label]) => ({ id, label, state: 'wait', detail: '' })) };
+    jobs.set(ctx.account.id, job);
+    const c = clouds.get(cred.id);
+    const ops = {
+      step: (id, state, detail) => { const s = job.steps.find(x => x.id === id); if (s) { s.state = state; s.detail = detail || ''; if (state === 'run' && !s.started) s.started = new Date().toISOString(); } },
+      siteStatus: siteId => cato.haSite(ctx.account, ctx.token, siteId),
+      addSecondary: (kind, siteId, input) => cato.addSecondary(ctx.account, ctx.token, kind, siteId, input),
+      reboot: id => clouds.rebootAws(c, cm.region, id)
+    };
+    tf.apply({ account: ctx.account, token: ctx.token, runId: b.runId, cred, ha: ops }).then(r => {
+      touchKey(ctx.key.id, { lastUsed: new Date().toISOString() });
+      store.appendHistory({ acct: ctx.account.id, mode: 'write', what: `Create ${r.address}`, result: r.ok ? 'Applied (HA, in steps)' : `Stopped part way${r.kept.length ? ` (${r.kept.length} in state; Finish deployment on States)` : ''}`, ok: r.ok });
+      job.result = r;
+    }).catch(e => { job.error = e.message; job.result = { ok: false, kind: 'create', address: pend.address, output: e.message, kept: [], failed: [] }; })
+      .finally(() => { job.done = true; job.ended = new Date().toISOString(); for (const s of job.steps) if (s.state === 'run') s.state = job.result && job.result.ok ? 'done' : 'fail'; });
+    return { job: true, runId: b.runId };
+  }
   const r = await tf.apply({ account: ctx.account, token: ctx.token, runId: b.runId, cred });
   touchKey(ctx.key.id, { lastUsed: new Date().toISOString() });
   // Cato's AWS module reboots a new vSocket once, about 15 seconds after it starts.

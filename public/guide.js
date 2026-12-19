@@ -78,10 +78,56 @@ const MODREF = [
       '<b>VM.</b> Boot disk from Cato’s image and the VM on your networks, with the socket’s serial in its metadata.'],
     creates: ['Cato: socket site, license assignment', 'Google: boot disk, VM, firewall rules (optional). Your networks stay as they are.'],
     inputs: 'Region and zone; site details; the three networks and subnets; the two static addresses; LAN subnet range; the vSocket’s three IPs; machine type (n2-standard-4 default); management ranges and ports; disk size; license.',
-    notes: [] }
+    notes: [] },
+  { id: 'aws-ha-vpc', cloud: 'aws', name: 'HA vSockets + new VPC', module: 'vsocket-aws-ha-vpc',
+    what: 'Two vSockets in one Cato site, each in its own availability zone, in a new VPC. If the primary fails, the secondary takes over and moves the LAN default route to itself, so traffic keeps going through Cato.',
+    steps: [
+      '<b>Network.</b> Creates the VPC, an internet gateway and six subnets: management, WAN and LAN for the primary in the first availability zone, and the same three for the secondary in the second.',
+      '<b>Security groups, interfaces, addresses.</b> As for one vSocket, twice: six network interfaces with your fixed IPs (source/destination check off on the LAN ones) and four Elastic IPs (management and WAN of each).',
+      '<b>Routing.</b> Management and WAN subnets go to the internet gateway; the LAN route table’s default route points at the primary’s LAN interface.',
+      '<b>IAM.</b> A role, policy and instance profile that let the vSockets read and change route tables (ec2:CreateRoute, DescribeRouteTables, ReplaceRoute). This is how the secondary moves the LAN route on failover.',
+      '<b>Primary.</b> Creates the Cato site (native range: the primary’s LAN subnet), reads the primary socket’s serial, launches the primary VM with it, attaches its WAN and LAN interfaces. <i>Console:</i> reboots it once, then waits until Cato shows it connected (Cato’s module slept 8 minutes here).',
+      '<b>Secondary in Cato.</b> <i>Console:</i> adds the secondary vSocket to the site through the Cato API (addSecondaryAwsVSocket: its LAN IP and subnet, and the LAN route table), then waits for Cato to give it a serial. Cato’s module did this with curl.',
+      '<b>Secondary VM.</b> Launches the secondary VM with that serial in the second zone and attaches its interfaces. <i>Console:</i> reboots it once and waits until it’s connected.',
+      '<b>Optional.</b> Routed ranges and the license, last.'],
+    creates: ['Cato: one socket site with 2 vSockets, routed ranges, license assignment', 'AWS: VPC, internet gateway, 6 subnets, 2 security groups, 6 network interfaces, 4 Elastic IPs, route tables and routes, IAM role, policy and instance profile, 2 EC2 instances'],
+    inputs: 'Region; site name, type, description; VPC range; for each vSocket its management, WAN and LAN subnets and IPs; instance type; key pair; disk size; license; routed networks.',
+    notes: ['Takes 20–30 minutes. The console applies it in three Terraform steps and shows each step; each one is checked against the plan you approved.', 'Needs 4 free Elastic IPs and a region with at least 2 availability zones. The deployment user needs IAM rights to create the role, policy and instance profile, and to pass the role.', 'If a step fails or the console closes, the deployment shows “Not finished” on States. Finish deployment plans only what’s missing and picks up from there.'] },
+  { id: 'aws-ha', cloud: 'aws', name: 'HA vSockets in your VPC', module: 'vsocket-aws-ha',
+    what: 'Two vSockets in one Cato site, on six network interfaces you already made in your VPC: management, WAN and LAN for each, in two availability zones.',
+    steps: [
+      '<b>Before you start (in AWS):</b> the six network interfaces (LAN ones with source/destination check off), Elastic IPs on the management and WAN interfaces, routes to the internet for those subnets, and a LAN route table.',
+      '<b>IAM.</b> A role, policy and instance profile so the vSockets can change the LAN route table on failover.',
+      '<b>Primary.</b> Creates the Cato site (native range: the primary’s LAN subnet range) and the primary VM on your interfaces. <i>Console:</i> reboots it once and waits until it’s connected.',
+      '<b>Secondary.</b> <i>Console:</i> adds the secondary in Cato with its LAN IP, LAN subnet and your LAN route table, waits for its serial; then the secondary VM is created on its interfaces. <i>Console:</i> reboots it once and waits until it’s connected.',
+      '<b>Optional.</b> Routed ranges and the license, last.'],
+    creates: ['Cato: one socket site with 2 vSockets, routed ranges, license assignment', 'AWS: IAM role, policy and instance profile, 2 EC2 instances. Your network stays as it is.'],
+    inputs: 'Region; site details; VPC ID; management and WAN subnet IDs; LAN route table ID; for each vSocket its three network interfaces, LAN subnet ID and range, and LAN IP; instance type; key pair; disk size; license; routed networks.',
+    notes: ['Takes 20–30 minutes; the console shows each step.', 'The deployment user needs IAM rights to create the role, policy and instance profile, and to pass the role.'] },
+  { id: 'azure-ha-vnet', cloud: 'azure', name: 'HA vSockets + new VNet', module: 'vsocket-azure-ha-vnet (calls vsocket-azure-ha)',
+    what: 'Two vSockets in one Cato site in a new VNet. The LAN route table sends traffic to a floating IP that the active vSocket holds; on failover the secondary takes it over.',
+    steps: [
+      '<b>Network.</b> Creates a resource group (unless you name one), the VNet with DNS servers, management, WAN and LAN subnets, an availability set, four public IPs, six network interfaces with your LAN IPs, security groups and route tables. The LAN route table’s default route points at the floating IP.',
+      '<b>Identity.</b> A managed identity for the vSockets, with Virtual Machine Contributor on both LAN interfaces and the LAN subnet, so the active one can move the floating IP.',
+      '<b>Primary.</b> Creates the Cato site, reads the primary’s serial, creates the primary VM from Cato’s Marketplace image and writes its network settings with a VM extension. <i>Console:</i> waits until Cato shows it connected (Cato’s module slept 5 minutes here).',
+      '<b>Secondary in Cato.</b> <i>Console:</i> adds the secondary through the Cato API (addSecondaryAzureVSocket: floating IP and the secondary’s LAN IP), then waits for its serial. Cato’s module did this with curl.',
+      '<b>Secondary VM.</b> Creates the secondary VM, writes the HA settings on both VMs, and reboots them one at a time (inside Terraform, with Azure run commands), checking each came back.',
+      '<b>Optional.</b> Routed ranges and the license, last.'],
+    creates: ['Cato: one socket site with 2 vSockets, routed ranges, license assignment', 'Azure: resource group (unless you name one), VNet, 3 subnets, availability set, 4 public IPs, 6 network interfaces, 3 security groups, route tables, managed identity and 3 role assignments, 2 VMs and disks, run commands'],
+    inputs: 'Region; resource group (optional); site details; VNet range; management, WAN and LAN subnets; primary and secondary LAN IPs; floating IP; DNS servers; VM size; license; routed networks; static range translation.',
+    notes: ['Takes 20–30 minutes; the console shows each step.', 'The app needs Owner or User Access Administrator as well as Contributor, because it creates role assignments.', 'Applied one change at a time (Terraform parallelism 1), as Cato recommends for Azure.'] },
+  { id: 'azure-ha', cloud: 'azure', name: 'HA vSockets in your VNet', module: 'vsocket-azure-ha',
+    what: 'Two vSockets in one Cato site, on six network interfaces you already made in your VNet.',
+    steps: [
+      '<b>Before you start (in Azure):</b> the six network interfaces (IP forwarding on for WAN and LAN), public IPs on management and WAN, and a LAN route table whose default route points at the floating IP.',
+      '<b>Identity, primary, secondary.</b> As in the new-VNet version: managed identity and role assignments, the primary VM, then (console) wait for it to connect and add the secondary in Cato, then the secondary VM, HA settings and one reboot each.',
+      '<b>Optional.</b> Routed ranges and the license, last.'],
+    creates: ['Cato: one socket site with 2 vSockets, routed ranges, license assignment', 'Azure: managed identity and 3 role assignments, 2 VMs and disks, run commands. Your network stays as it is.'],
+    inputs: 'Region; resource group; VNet and LAN subnet names; LAN subnet range; floating IP; the six network interfaces by name; VM size; license; routed networks; static range translation.',
+    notes: ['The console reads the secondary’s LAN IP from its network interface before adding it in Cato.', 'The app needs Owner or User Access Administrator as well as Contributor.'] }
 ];
 function modRefHTML() {
-  return `<p>All six are Cato’s own Terraform modules (copied into the console, with the shell-command steps replaced so they work on Windows). Each one creates the vSocket’s site in Cato <i>and</i> the vSocket VM in your cloud. The “+ new” ones also build the network around it; the “in your” ones use a network you already have.</p>
+  return `<p>All ten are Cato’s own Terraform modules (copied into the console, with the shell-command steps replaced so they work on Windows). Each one creates the vSocket’s site in Cato <i>and</i> the vSocket VM in your cloud. The “+ new” ones also build the network around it; the “in your” ones use a network you already have.</p>
   <p><b>Common to all:</b> the Cato site is created first; the module then reads the new socket’s serial number from Cato and hands it to the VM (user data, a VM extension or metadata), which is how the vSocket registers itself and comes up connected. The site’s location is worked out from the cloud region. Destroy removes the VM, what the module built around it, and the Cato site.</p>
   ${MODREF.map(m => `<section class="gmod" id="mod-${m.id}"><h3><span class="cbadge sm c-${m.cloud}">${CLOUD_ICON[m.cloud]}</span> ${esc(m.name)} <span class="muted mono">${esc(m.module)}</span></h3>
     <p>${m.what}</p><h4>How it works</h4>${gsteps(m.steps)}

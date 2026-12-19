@@ -77,6 +77,7 @@ async function api(method, path, body) {
 }
 async function refreshState() {
   S.st = await api('GET', '/api/state');
+  if (S.st.jobs && S.acct && S.st.jobs[S.acct] && !S.wjobFollowing) setTimeout(() => followJob(S.acct), 0);
   if (!acct(S.acct)) { S.acct = accounts()[0] ? accounts()[0].id : null; S.key = null; }
   if (S.acct && !keysForUse(S.acct).some(k => k.id === S.key)) S.key = bestKey(S.acct, S.mode === 'write');
   if (S.mode === 'write' && !canWrite()) S.mode = 'read';
@@ -673,11 +674,17 @@ function writeOutputHTML() {
   const a = acct(S.acct), p = S.plan, ap = S.applied;
   let body = '';
   if (S.wbusy) body += `<div class="spin">${esc(S.wbusy)}</div>`;
+  if (S.wjob) body += haJobHTML(S.wjob);
   if (S.wErr) body += `<div class="errbox">${esc(S.wErr)}</div>`;
   if (ap) {
     const n = (ap.addresses || [ap.address]).length, kept = (ap.kept || []).length;
     const okMsg = ap.cloud ? (ap.kind === 'destroy' ? `Destroyed ${esc(ap.address)}: the VM, its network and the Cato site.` : `Deployed ${esc(ap.address)}. The vSocket VM is starting; it shows as connected in the CMA after a few minutes.${ap.rebootFailed ? ' <b>Reboot it once in the cloud console</b> (see the output).' : ''}`) : ap.kind === 'update' ? `Updated ${esc(ap.address)}.` : ap.kind === 'destroy' ? `Destroyed ${esc(ap.address)}.` : n > 1 ? `Created ${n} resources.` : `Created ${esc(ap.address)}.`;
     const badMsg = ap.cloud ? `${ap.kind === 'destroy' ? 'Destroy' : 'Deploy'} failed for ${esc(ap.address)}. ${kept ? `${kept} resource${kept === 1 ? ' is' : 's are'} in its state and stay${kept === 1 ? 's' : ''} managed here: fix the cause, then destroy it on States and deploy again.` : 'Nothing was kept.'}` : ap.kind === 'update' ? `Update failed for ${esc(ap.address)}. Your new settings are kept in the config, so running the plan again retries them.` : ap.kind === 'destroy' ? `Destroy failed for ${esc(ap.address)}. ${kept ? `${kept} resource${kept === 1 ? ' is' : 's are'} still in state and stay managed here.` : ''}` : n > 1 ? `Apply failed. ${kept ? `${kept} of ${n} resources were created and stay managed here (see States). The rest were not kept.` : 'Nothing was created.'}` : `Apply failed for ${esc(ap.address)}. ${ap.inState ? 'Part of it exists in state, so it stays managed here.' : 'Nothing was kept.'}`;
+    if (ap.ha) {
+      const okHa = `Deployed ${esc(ap.address)}: one Cato site with a primary and a secondary vSocket. Check the site’s HA status in the CMA.`;
+      const badHa = `${esc(ap.address)} stopped part way. ${kept ? `${kept} resource${kept === 1 ? ' is' : 's are'} in its state. Fix the cause (see the steps and the output), then use <b>Finish deployment</b> on States: it plans only what’s missing and picks up from there. Or destroy it on States.` : 'Nothing was kept.'}`;
+      body += `<div class="${ap.ok ? 'applied' : 'errbox'}">${ap.ok ? okHa : badHa} <button class="linkbtn" data-act="view" data-v="states">Open States</button></div>${S.wjobLast ? haJobHTML(S.wjobLast) : ''}<details${ap.ok ? '' : ' open'}><summary>Terraform output</summary><pre class="log">${esc(ap.output)}</pre></details>`;
+    } else
     body += `<div class="${ap.ok ? 'applied' : 'errbox'}">${ap.ok ? okMsg : badMsg} <button class="linkbtn" data-act="view" data-v="states">Open States</button></div><details${ap.ok ? '' : ' open'}><summary>Terraform output</summary><pre class="log">${esc(ap.output)}</pre></details>`;
   }
   if (p && !ap && p.forget && p.forget.length) body += `<div class="callout"><b>Removed together with the site:</b><p class="mono">${p.forget.map(esc).join('<br>')}</p><p>These are part of the site, so Cato deletes them when the site is deleted. Terraform stops tracking them instead of removing them one by one, which some ports (like a socket's native LAN) don't allow.</p></div>`;
@@ -765,7 +772,8 @@ function approveModal() {
   return `<div class="modal-h"><h2>Apply this plan?</h2><button class="btn ghost sm" data-act="m-close">Close</button></div>
   <div class="modal-b"><div class="confirm-banner"><span>WRITE · CHANGES GO LIVE</span><b>${esc(a.name)}</b><span class="cb-line"><span class="cb-env env-${a.env}">${ENV_LABEL[a.env]}</span><span class="mono">Account ${esc(a.id)}</span>${keyChip(keyOf(S.key))}</span></div>
   <p class="m0">${p.kind === 'update' ? `Terraform will <b>${c.replace ? 'replace (destroy and recreate)' : 'update'} ${esc(p.address)}</b>` : p.kind === 'destroy' ? `Terraform will <b>destroy ${esc(p.address)}</b>` : (p.addresses || []).length > 1 ? `Terraform will create <b>${p.addresses.length} resources</b>` : `Terraform will create <b>${esc(p.address)}</b>`}${(p.summary && p.summary.unexpected.length) ? ', plus the other changes listed in the plan' : ''}. This changes the live account.</p>
-  ${p.cloud ? `<p class="tagline">${p.kind === 'destroy' ? 'This also deletes the VM and the network it created in your cloud account.' : 'This also creates the VM and its network in your cloud account, which your cloud provider bills.'}</p>` : ''}
+  ${p.cloud ? `<p class="tagline">${p.kind === 'destroy' ? 'This also deletes the VMs and the network it created in your cloud account.' : 'This also creates the VMs and their network in your cloud account, which your cloud provider bills.'}</p>` : ''}
+  ${p.ha ? '<p class="tagline st-warn">HA applies in steps and takes about 20–30 minutes. Each step is checked against this plan; anything this plan doesn’t list stops the run.</p>' : ''}
   ${prod ? `<div class="field"><label for="confirmName">This is a Production account. Type <b>${esc(a.name)}</b> to confirm.</label><input id="confirmName" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(a.name)}"></div>` : ''}</div>
   <div class="modal-f"><button class="btn ghost" data-act="m-close">Cancel</button><button class="btn danger" id="applyBtn" data-act="m-apply"${prod ? ' disabled' : ''}>Apply to ${esc(a.name)}</button></div>`;
 }
@@ -773,9 +781,31 @@ async function wApply() {
   const confirm = ($('confirmName') || {}).value || '';
   closeModal();
   S.wbusy = 'Applying… Terraform is making the change in Cato.'; render();
-  try { S.applied = await api('POST', '/api/tf/apply', { acct: S.acct, key: S.key, runId: S.plan.runId, confirm }); S.plan = null; if (S.applied.kind === 'update' && S.applied.ok && S.wEdit) S.wEdit.done = true; }
+  try {
+    const r = await api('POST', '/api/tf/apply', { acct: S.acct, key: S.key, runId: S.plan.runId, confirm });
+    if (r.job) { S.plan = null; return followJob(S.acct); }
+    S.applied = r; S.plan = null; if (S.applied.kind === 'update' && S.applied.ok && S.wEdit) S.wEdit.done = true;
+  }
   catch (e) { S.wErr = e.message; }
   S.wbusy = null; S.tfstate = null; render(); loadResources();
+}
+// HA vSocket applies run on the server as a job with steps; the page follows it.
+const HA_MARK = { wait: '·', run: '…', done: '✓', skip: '–', warn: '!', fail: '✕' };
+function haJobHTML(j) {
+  const mins = Math.max(0, Math.round(((j.ended ? Date.parse(j.ended) : Date.now()) - Date.parse(j.started)) / 60000));
+  return `<div class="hajob-wrap"><p class="tagline">${esc(j.title)} · ${j.done ? 'finished' : 'running'} · ${mins} min</p><ol class="hajob">${j.steps.map(s => `<li class="st-${s.state}"><span class="hs hs-${s.state}" aria-label="${esc(s.state)}">${HA_MARK[s.state] || '·'}</span><span><b>${esc(s.label)}</b>${s.detail ? `<span class="hd">${esc(s.detail)}</span>` : ''}</span></li>`).join('')}</ol></div>`;
+}
+async function followJob(acctId) {
+  if (S.wjobFollowing) return; S.wjobFollowing = acctId;
+  S.wbusy = 'Applying the HA deployment in steps. This takes 20–30 minutes; keep the console running. You can use other pages meanwhile.'; S.wErr = null; render();
+  for (;;) {
+    let j; try { j = await api('GET', '/api/tf/job?acct=' + encodeURIComponent(acctId)); } catch (e) { S.wErr = e.message; break; }
+    if (j.none) break;
+    S.wjob = j; const el = $('woutput'); if (el && S.acct === acctId) el.innerHTML = writeOutputHTML();
+    if (j.done) { if (S.acct === acctId) { S.applied = j.result; S.wjobLast = j; } break; }
+    await new Promise(ok => setTimeout(ok, 3000));
+  }
+  S.wjobFollowing = null; S.wjob = null; S.wbusy = null; S.tfstate = null; render(); loadResources();
 }
 
 /* ---------- setup + history ---------- */

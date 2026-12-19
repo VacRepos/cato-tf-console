@@ -76,6 +76,7 @@ If the GitHub repository is private, updates need a GitHub sign-in with access t
 - **Template runs.** Run a template from Write mode by hand, or once per CSV row (Generate CSV gives the columns). Everything is planned and applied together as one deployment.
 - **States.** Everything in each account's Terraform state, grouped by deployment, with Cato IDs. Edit a resource's settings, destroy one resource or a whole deployment.
 - **Cloud vSocket sites.** Deploy a vSocket in AWS, Azure or Google Cloud (a new network or an existing one) with Cato's own vSocket modules. Each Cato account has its own **cloud credentials** under Accounts & keys, encrypted like API keys, with a Test that checks sign-in and what the cloud account still needs (the Cato image, key pairs, Elastic IPs, Azure image terms). The deployment shows on States as one item; destroying it removes the VM, its network and the Cato site. **Setup › Cloud guide** lists what to set up in each cloud first.
+- **HA vSocket sites.** Two vSockets in one Cato site (AWS and Azure, new or existing network), with Cato's HA modules. Cato's modules ran shell steps in the middle (reboots, a curl call that adds the secondary, long sleeps); the console does those itself and applies in steps, showing each one (20–30 minutes). If it stops part way, **Finish deployment** on States picks up from there.
 - **History** of every query, change and key update.
 
 ### Not in this version yet

@@ -770,3 +770,12 @@ body.m-write{--accent-text:#fca5a5}
 .g-body .st-ok{color:var(--ok)}.g-body .st-bad{color:var(--bad)}
 @media (max-width:900px){.g-wrap{grid-template-columns:minmax(0,1fr)}.g-toc{position:static;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}}
 .gol{margin:0;padding-left:24px;display:grid;gap:8px}.gol li{padding-left:4px}.gol li::marker{color:#7dd3fc;font-weight:700}
+.cg-sub{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);padding:8px 8px 2px}
+.ha-time{margin-top:10px}
+.hajob{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.hajob li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;align-items:start;font-size:13px}
+.hajob .hs{font-weight:700;text-align:center}
+.hajob .hs-run{color:var(--accent,#7dd3fc)}.hajob .hs-done{color:var(--ok,#4ade80)}.hajob .hs-fail{color:var(--bad,#f87171)}.hajob .hs-warn{color:var(--warn,#fbbf24)}.hajob .hs-wait,.hajob .hs-skip{color:var(--ink-3,#6b7280)}
+.hajob .hd{display:block;color:var(--ink-2);font-size:12px}
+.hajob li.st-wait,.hajob li.st-skip{opacity:.65}
+.st-group-h>.st-acts{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;flex:none;align-items:flex-start}

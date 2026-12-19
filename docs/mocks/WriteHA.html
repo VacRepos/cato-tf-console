@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Write: HA vSocket sites and saved configs · Cato TF Console mock</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0c0f15}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+input{box-sizing:border-box;width:100%;padding:7px 9px;border-radius:8px;border:1px solid #2f3a4d;background:#0c0f15;color:#e7eaf0;font:12.5px 'IBM Plex Mono',monospace}
+label{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:600;min-width:0}
+</style>
+
+<style>.mock-bar{font:13px 'IBM Plex Sans',system-ui,sans-serif;background:#000;color:#939db1;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mock-bar b{color:#e7eaf0;margin-right:8px}.mock-bar a{color:#7dd3fc}.mock-bar a[aria-current]{color:#fff;font-weight:700;text-decoration:none}#mock-root{overflow-x:auto}</style>
+</head>
+<body>
+<div class="mock-bar"><b>MOCK, not the app</b><a href="index.html">All screens</a> · <a href="Main.html">Accounts &amp; keys</a> · <a href="AddCredential.html">Add cloud credentials (AWS / Azure / GCP)</a> · <a href="Sites.html">Write › Sites</a> · <a href="Guide.html">Cloud setup guide (in the app)</a> · <a href="WriteHA.html" aria-current=page>Write</a> · <a href="Saved.html">Saved configs</a> · <a href="SaveModal.html">Save config, and keeping it when you destroy</a></div>
+<template id="mock-template">
+<div style="width: 1440px; min-height: 1180px; box-sizing: border-box; background: #0c0f15; color: #e7eaf0; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; gap: 18px; padding: 12px 20px; background: repeating-linear-gradient(135deg, #b91c1c 0 18px, #a51919 18px 36px); color: #fff">
+    <div style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-size: 18px; letter-spacing: .06em">WRITE</b><span style="font-size: 12px">Changes go live</span></div>
+    <div style="width: 1px; align-self: stretch; background: rgba(255,255,255,.3)"></div>
+    <div style="display: flex; flex-direction: column; gap: 2px"><b style="font-size: 16px">Lab</b><span style="display: flex; gap: 8px; align-items: center; font-size: 12px"><span style="padding: 1px 6px; border-radius: 4px; background: #c4b5fd; color: #2e1065; font-weight: 700">LAB</span><span style="font-family: 'IBM Plex Mono', monospace">Account 9767 · key Lab write …wxyz</span></span></div>
+  </header>
+  <div style="display: flex; flex: 1">
+    <nav aria-label="Main" style="width: 60px; flex: none; border-right: 1px solid #232b3a; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 18px; color: #939db1; font-size: 11px"><span style="color: #fff; font-weight: 700">Run</span><span>Tmpl</span><span>States</span><span>Keys</span><span>Guide</span></nav>
+
+    <section aria-label="Resources" style="width: 310px; flex: none; border-right: 1px solid #232b3a; padding: 16px 14px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 10px; background: #131821; border: 1px solid #232b3a; font-size: 12.5px; font-weight: 600"><span style="padding: 7px 4px; text-align: center; border-radius: 8px; background: #0c0f15; box-shadow: inset 0 -2px 0 #f05252">Single resource</span><span style="padding: 7px 4px; text-align: center; color: #939db1">Template</span><a href="Saved.html" style="padding: 7px 4px; text-align: center; color: #939db1; text-decoration: none">Saved <span style="padding: 0 5px; border-radius: 8px; background: #0c4a6e; color: #e0f2fe; font-size: 11px">4</span></a></div>
+      <div style="display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">
+        <span style="padding: 7px 8px; display: flex; justify-content: space-between">ACCOUNT <span>3 ▸</span></span><span style="padding: 7px 8px; display: flex; justify-content: space-between">APP CONTROL <span>6 ▸</span></span><span style="padding: 7px 8px; display: flex; justify-content: space-between">BULK MOVES <span>5 ▸</span></span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 4px; padding: 4px 4px 8px; border-radius: 10px; border: 2px solid #7dd3fc; background: #0b1724">
+        <div style="display: flex; justify-content: space-between; padding: 6px 8px 0; font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #bae6fd"><span>CLOUD VSOCKET SITES</span><span style="color: #939db1">10 ▾</span></div>
+        <sc-for list="{{sections}}" as="sec" hint-placeholder-count="2">
+          <div style="display: flex; align-items: center; gap: 6px; padding: 8px 8px 2px; font-size: 11.5px; font-weight: 700; color: #b8c0cf">{{sec.title}}<sc-if value="{{sec.isNew}}" hint-placeholder-val="{{false}}"><span style="padding: 0 6px; border-radius: 4px; background: #0c4a6e; color: #bae6fd; font-size: 10.5px; letter-spacing: .04em">NEW</span></sc-if></div>
+          <sc-for list="{{sec.items}}" as="it" hint-placeholder-count="4">
+            <button type="button" onClick="{{it.pick}}" style="{{it.style}}"><span style="display: flex; justify-content: space-between; gap: 8px; align-items: baseline"><b style="font-size: 13px">{{it.title}}</b><span style="{{it.tagStyle}}">{{it.cloud}}</span></span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #939db1">{{it.mod}}</span></button>
+          </sc-for>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1"><span style="padding: 7px 8px; display: flex; justify-content: space-between">GLOBAL <span>1 ▸</span></span><span style="padding: 7px 8px; display: flex; justify-content: space-between">INTERNET FIREWALL <span>3 ▸</span></span><span style="padding: 7px 8px">…</span></div>
+    </section>
+
+    <section aria-label="Values" style="flex: 1; min-width: 0; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; border-right: 1px solid #232b3a">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px">
+        <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">CLOUD VSOCKET SITE · HIGH AVAILABILITY</div><h1 style="margin: 0; font-size: 21px; line-height: 1.25">AWS HA vSocket + new VPC</h1><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #939db1">catonetworks/vsocket-aws-ha-vpc</span></div>
+        <div style="display: flex; gap: 8px; flex: none"><a href="SaveModal.html" style="padding: 8px 14px; border-radius: 8px; border: 1px solid #7dd3fc; background: #0c4a6e; color: #e0f2fe; font-weight: 600; text-decoration: none; font-size: 13.5px">Save config…</a><a href="Saved.html" style="padding: 8px 12px; border-radius: 8px; border: 1px solid #2f3a4d; color: #e7eaf0; text-decoration: none; font-size: 13.5px">Load saved…</a></div>
+      </div>
+      <p style="margin: 0; font-size: 13px; color: #b8c0cf">Two vSockets in one Cato site, in two availability zones. The primary comes up first; the module then adds the secondary to the same site. If the primary fails, the secondary takes over and moves the LAN route to itself.</p>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px">
+        <label>Deployment name<input value="aws_lab_ha"></label><label>AWS credentials<input value="Lab AWS deployer (…7Q2K)"></label><label>Region<input value="us-east-2"></label>
+        <label>Site name<input value="AWS Lab HA"></label><label>Site type<input value="CLOUD_DC"></label><label>VPC range<input value="10.20.0.0/16"></label>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px">
+        <sc-for list="{{sides}}" as="sd" hint-placeholder-count="2">
+          <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; border: 1px solid #232b3a; background: #131821">
+            <div style="display: flex; justify-content: space-between; align-items: baseline"><b>{{sd.name}}</b><span style="font-size: 12px; color: #939db1">{{sd.az}}</span></div>
+            <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+              <sc-for list="{{sd.fields}}" as="f" hint-placeholder-count="6"><label>{{f.l}}<input value="{{f.v}}"></label></sc-for>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px">
+        <label>Instance type<input value="c5.xlarge"></label><label>Key pair<input value="CatoKeyPair"></label><label>License ID (optional)<input value=""></label>
+      </div>
+      <p style="margin: 0; font-size: 12.5px; color: #939db1">Each zone gets its own three subnets inside the VPC range. AWS keeps the first 4 addresses of every subnet.</p>
+    </section>
+
+    <section aria-label="Plan" style="width: 340px; flex: none; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-size: 16px">Before you plan</h2>
+      <div style="display: flex; flex-direction: column; gap: 7px; font-size: 13px">
+        <div style="display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px"><span style="color: #7dd3fc; font-weight: 700">✓</span><span>Credentials tested: AWS account 1234 5678 9012.</span></div>
+        <div style="display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px"><span style="color: #7dd3fc; font-weight: 700">✓</span><span>2 availability zones in us-east-2.</span></div>
+        <div style="display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px"><span style="color: #fbbf24; font-weight: 700">!</span><span>Needs 4 Elastic IPs: 1 free in us-east-2.</span></div>
+        <div style="display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px"><span style="color: #fbbf24; font-weight: 700">!</span><span>Creates an IAM role for failover: the deployment user also needs IAM rights (create role, policy, instance profile, pass role).</span></div>
+      </div>
+      <div style="padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.07); font-size: 12.5px"><b style="color: #fbbf24">Takes about 15–20 minutes.</b> Cato’s module waits for the primary to register (about 8 minutes) before adding the secondary. The console shows each wait.</div>
+      <button type="button" style="padding: 11px 16px; border-radius: 8px; border: 1px solid #f05252; background: #f05252; color: #fff; font: inherit; font-weight: 700">Run plan</button>
+      <div style="display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; border: 1px solid #232b3a; background: #131821; font-size: 12.5px">
+        <b style="font-size: 13px">What this creates</b>
+        <span><b>In Cato:</b> one socket site with 2 vSockets (primary + secondary), routed ranges, license (if set).</span>
+        <span><b>In AWS:</b> VPC, 6 subnets in 2 zones, internet gateway, route tables, 2 security groups, 6 network interfaces, 4 Elastic IPs, IAM role and instance profile, 2 EC2 instances.</span>
+      </div>
+    </section>
+  </div>
+</div>
+</template>
+<div id="mock-root"></div>
+<script>// Small stand-in for the design canvas runtime, so a mock opens as a plain page.
+(function () {
+  window.DCLogic = class { constructor(p) { this.props = p || {}; this.state = {}; }
+    setState(s) { this.state = Object.assign({}, this.state, s); render(); } renderVals() { return {}; } };
+  const one = /^\{\{\s*([\w.]+)\s*\}\}$/, many = /\{\{\s*([\w.]+)\s*\}\}/g;
+  const get = (scope, path) => { if (path === 'true') return true; if (path === 'false') return false;
+    return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), scope); };
+  const text = (s, scope) => s.replace(many, (_, p) => { const v = get(scope, p); return v == null ? '' : String(v); });
+  function walk(node, scope, out) {
+    if (node.nodeType === 3) { out.appendChild(document.createTextNode(text(node.data, scope))); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (tag === 'sc-for') {
+      const m = one.exec(node.getAttribute('list') || ''); const list = m ? get(scope, m[1]) : [];
+      const as = node.getAttribute('as') || 'item';
+      (Array.isArray(list) ? list : []).forEach((it, i) => { const s = Object.assign({}, scope, { [as]: it, index: i });
+        node.childNodes.forEach((c) => walk(c, s, out)); });
+      return;
+    }
+    if (tag === 'sc-if') {
+      const m = one.exec(node.getAttribute('value') || ''); if (m && get(scope, m[1])) node.childNodes.forEach((c) => walk(c, scope, out));
+      return;
+    }
+    const el = node.namespaceURI === 'http://www.w3.org/2000/svg' ? document.createElementNS(node.namespaceURI, tag) : document.createElement(tag);
+    for (const a of node.attributes) {
+      if (a.name.startsWith('hint-')) continue;
+      const m = one.exec(a.value);
+      if (/^on/.test(a.name)) { if (m) { const f = get(scope, m[1]); if (typeof f === 'function') el.addEventListener(a.name.slice(2), f); } continue; }
+      if (m) { const v = get(scope, m[1]); if (v === false || v == null) continue; el.setAttribute(a.name, v === true ? '' : String(v)); }
+      else el.setAttribute(a.name, text(a.value, scope));
+    }
+    const kids = tag === 'template' ? node.content : node;
+    kids.childNodes.forEach((c) => walk(c, scope, el));
+    out.appendChild(el);
+  }
+  let comp, root, tpl;
+  function render() { const f = document.createDocumentFragment(); const scope = comp.renderVals();
+    tpl.content.childNodes.forEach((c) => walk(c, scope, f)); root.replaceChildren(f); }
+  window.addEventListener('DOMContentLoaded', () => {
+    tpl = document.getElementById('mock-template'); root = document.getElementById('mock-root');
+    comp = new window.Component({}); render(); });
+})();
+</script>
+<script>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'aws-ha-vpc' }; }
+  renderVals() {
+    const tagC = { AWS: '#2a2116;color:#fdba74', Azure: '#172036;color:#93c5fd', GCP: '#16231c;color:#a7f3d0' }, sel = this.state.sel;
+    const mk = (id, title, cloud, mod) => ({ title, cloud, mod, pick: () => this.setState({ sel: id }),
+      tagStyle: 'padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; background: ' + tagC[cloud],
+      style: 'display: flex; flex-direction: column; gap: 1px; text-align: left; padding: 7px 9px; border-radius: 8px; font: inherit; color: #e7eaf0; cursor: pointer; border: 1px solid ' + (sel === id ? '#7dd3fc' : 'transparent') + '; background: ' + (sel === id ? '#0c4a6e' : 'transparent') });
+    const sections = [
+      { title: 'One vSocket', isNew: false, items: [mk('aws-vpc', 'vSocket + new VPC', 'AWS', 'vsocket-aws-vpc'), mk('aws', 'vSocket in your VPC', 'AWS', 'vsocket-aws'), mk('az-vnet', 'vSocket + new VNet', 'Azure', 'vsocket-azure-vnet'), mk('az', 'vSocket in your VNet', 'Azure', 'vsocket-azure'), mk('gcp-vpc', 'vSocket + new VPCs', 'GCP', 'vsocket-gcp-vpc'), mk('gcp', 'vSocket in your VPCs', 'GCP', 'vsocket-gcp')] },
+      { title: 'High availability · two vSockets', isNew: true, items: [mk('aws-ha-vpc', 'HA vSockets + new VPC', 'AWS', 'vsocket-aws-ha-vpc'), mk('aws-ha', 'HA vSockets in your VPC', 'AWS', 'vsocket-aws-ha'), mk('az-ha-vnet', 'HA vSockets + new VNet', 'Azure', 'vsocket-azure-ha-vnet'), mk('az-ha', 'HA vSockets in your VNet', 'Azure', 'vsocket-azure-ha')] }
+    ];
+    const f = (l, v) => ({ l, v });
+    const sides = [
+      { name: 'Primary vSocket', az: 'zone 1 (us-east-2a)', fields: [f('Management subnet', '10.20.1.0/24'), f('Management IP', '10.20.1.5'), f('WAN subnet', '10.20.2.0/24'), f('WAN IP', '10.20.2.5'), f('LAN subnet', '10.20.3.0/24'), f('LAN IP', '10.20.3.5')] },
+      { name: 'Secondary vSocket', az: 'zone 2 (us-east-2b)', fields: [f('Management subnet', '10.20.11.0/24'), f('Management IP', '10.20.11.5'), f('WAN subnet', '10.20.12.0/24'), f('WAN IP', '10.20.12.5'), f('LAN subnet', '10.20.13.0/24'), f('LAN IP', '10.20.13.5')] }
+    ];
+    return { sections, sides };
+  }
+}
+
+window.Component = Component;</script>
+</body>
+</html>

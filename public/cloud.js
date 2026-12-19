@@ -1,4 +1,4 @@
-// Cloud vSocket sites: cloud credentials per account (Accounts & keys), the six vSocket
+// Cloud vSocket sites: cloud credentials per account (Accounts & keys), the vSocket
 // modules in Write mode, cloud deployments on States, and the cloud setup guide.
 'use strict';
 const CM = window.CloudModules;
@@ -118,10 +118,14 @@ document.addEventListener('change', e => {
 
 /* ---------- Write mode: cloud vSocket sites ---------- */
 function cloudCatalogHTML(q) {
-  const items = CM.ORDER.map(id => ({ id, m: CM.MODULES[id] })).filter(x => !q || `${x.m.title} vsocket cloud ${x.m.cloud} ${cloudName(x.m.cloud)}`.toLowerCase().includes(q));
-  if (!items.length) return '';
+  const pick = ids => ids.map(id => ({ id, m: CM.MODULES[id] })).filter(x => !q || `${x.m.title} ${x.m.short} vsocket cloud ${x.m.cloud} ${cloudName(x.m.cloud)}${x.m.ha ? ' ha high availability secondary' : ''}`.toLowerCase().includes(q));
+  const one = pick(CM.ORDER), ha = pick(CM.HA_ORDER), n = one.length + ha.length;
+  if (!n) return '';
   const open = q || (S.openCats['w:cloud'] ?? (isCloudType(S.wType) || true));
-  return `<div class="cat-group cloud-group"><button class="cat-toggle" data-act="cat-toggle" data-v="w:cloud" aria-expanded="${!!open}"><span>Cloud vSocket sites</span><span class="n">${items.length}</span></button>${open ? `<p class="cg-note">Each one deploys a vSocket VM in your cloud and its Cato site. “+ new” also builds the network around it; “in your” uses a network you already have.</p>${items.map(x => `<button class="cat-item" data-act="cloud-type" data-id="${x.id}" aria-current="${S.wType === 'cloud:' + x.id}"><span class="cat-name">${esc(x.m.short)} <span class="cbadge sm c-${x.m.cloud}">${CLOUD_ICON[x.m.cloud]}</span></span><span class="cat-op">${esc(x.m.dirs[0].replace('vsocket-', 'vsocket-'))}</span></button>`).join('')}` : ''}</div>`;
+  const item = x => `<button class="cat-item" data-act="cloud-type" data-id="${x.id}" aria-current="${S.wType === 'cloud:' + x.id}"><span class="cat-name">${esc(x.m.short)} <span class="cbadge sm c-${x.m.cloud}">${CLOUD_ICON[x.m.cloud]}</span></span><span class="cat-op">${esc(x.m.root)}</span></button>`;
+  return `<div class="cat-group cloud-group"><button class="cat-toggle" data-act="cat-toggle" data-v="w:cloud" aria-expanded="${!!open}"><span>Cloud vSocket sites</span><span class="n">${n}</span></button>${open ? `<p class="cg-note">Each one deploys vSocket VMs in your cloud and their Cato site. “+ new” also builds the network around them; “in your” uses a network you already have.</p>
+    ${one.length ? `<div class="cg-sub">One vSocket</div>${one.map(item).join('')}` : ''}
+    ${ha.length ? `<div class="cg-sub">High availability · two vSockets</div>${ha.map(item).join('')}` : ''}` : ''}</div>`;
 }
 function cloudSetCred(id) {
   const R = S.cloudRun, c = credById(id), mod = CM.MODULES[R.mod]; R.cred = id;
@@ -161,7 +165,19 @@ function cloudPreflightHTML(R, mod) {
   return `<div class="cpre"><div class="out-head"><div class="out-title"><b>Before you plan</b><span class="out-meta">${t ? `${esc(c.name)} · tested ${fmtWhen(t.at)}${t.region ? ` in ${esc(t.region)}` : ''}` : `${esc(c.name)} · not tested yet`}</span></div><button class="btn ghost sm" data-act="c-test"${S.busyCred === c.id ? ' disabled' : ''}>${S.busyCred === c.id ? 'Testing…' : stale ? `Test in ${esc(region)}` : t ? 'Test again' : 'Test now'}</button></div>
     ${stale ? `<p class="tagline st-warn">The last test was in ${esc(t.region)}. Test again in ${esc(region)}: the image, key pairs and Elastic IPs are per region.</p>` : ''}
     ${t ? checksHTML(t, c) : '<p class="tagline">Testing checks the credentials and what this cloud account needs for a vSocket. It creates nothing.</p>'}
+    ${mod.ha ? haPreflightHTML(mod, t, stale) : ''}
     <div class="ccreates"><b>What this creates</b><span><b>In Cato:</b> ${esc(mod.creates.cato)}.</span><span><b>In ${esc(cloudName(mod.cloud))}:</b> ${esc(mod.creates.cloud)}. ${esc(cloudName(mod.cloud))} bills these to your account.</span><span class="muted">On States it is one deployment. Destroy removes the VM and the Cato site together.</span></div></div>`;
+}
+// HA: what the credential test can't decide on its own, plus how the apply runs.
+function haPreflightHTML(mod, t, stale) {
+  const L = t && !stale && t.lists ? t.lists : null, rows = [];
+  if (mod.cloud === 'aws') {
+    if (L && L.zones) rows.push(L.zones.length >= 2 ? { ok: true, what: `${L.zones.length} availability zones in ${t.region}.`, detail: `The two vSockets go in ${L.zones.slice(0, 2).join(' and ')}.` } : { ok: false, what: `Only ${L.zones.length} availability zone in ${t.region}.`, detail: 'HA needs two. Pick another region.' });
+    if (mod.eips && L && L.eipFree != null) rows.push(L.eipFree >= mod.eips ? { ok: true, what: `Elastic IPs: ${L.eipFree} free.`, detail: `HA needs ${mod.eips}.` } : { ok: null, what: `Needs ${mod.eips} Elastic IPs: ${L.eipFree} free.`, detail: 'Free some or ask AWS for a higher limit, or the apply stops part way.' });
+    rows.push({ ok: null, what: 'Creates an IAM role for failover.', detail: 'The deployment user also needs IAM rights: create role, policy and instance profile, and pass role.' });
+  } else rows.push({ ok: null, what: 'Creates a managed identity with role assignments for failover.', detail: 'The app needs Owner or User Access Administrator (role assignments) as well as Contributor.' });
+  return `<ul class="cchecks">${rows.map(x => `<li>${mark(x.ok)}<span><b>${esc(x.what)}</b> <span class="muted">${esc(x.detail)}</span></span></li>`).join('')}</ul>
+    <div class="callout warn ha-time"><b>Takes about 20–30 minutes.</b><p>The console applies it in steps: the primary vSocket first, then it waits until the primary is connected, adds the secondary in Cato, and creates the secondary. It shows each step while it runs. Keep the console running until it’s done; if it stops, use Finish deployment on States.</p></div>`;
 }
 function cloudWriteHTML() {
   const modId = S.wType.slice(6), mod = CM.MODULES[modId];
@@ -179,7 +195,7 @@ function cloudWriteHTML() {
     <p class="tagline">The first plan downloads the ${esc(cloudName(mod.cloud))} Terraform provider into the console's cache (it can take a few minutes). Later plans reuse it.</p>
   </section>`;
   return `<div class="run">
-    <section class="pane cat" aria-label="Resources">${catTogHTML('resource list')}${wmodeSegHTML()}<div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length + CM.ORDER.length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')} and Cato's vSocket modules</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
+    <section class="pane cat" aria-label="Resources">${catTogHTML('resource list')}${wmodeSegHTML()}<div class="pane-h"><h2>Terraform resources</h2><span class="count">${Object.keys(S.schema.resources).length + CM.ORDER.length + CM.HA_ORDER.length}</span></div><p class="src">From catonetworks/cato ${esc(S.schema.providerVersion || '')} and Cato's vSocket modules</p><input class="search" data-wsearch placeholder="Search resources…" value="${esc(S.wsearch)}" aria-label="Search resources"><div id="wcatalog">${writeCatalogHTML()}</div></section>
     ${form}
     ${outBackdropHTML()}<section class="pane out${outPaneClass()}" aria-label="Plan and apply">${S.plan || S.applied || S.wbusy || S.wErr ? '' : cloudPreflightHTML(R, mod)}<div id="woutput">${writeOutputHTML()}</div></section></div>`;
 }
@@ -225,11 +241,19 @@ function cloudStatesHTML(st, wr, busy) {
   const list = st.clouds || [];
   if (!list.length) return '';
   return list.map(d => { const c = credById(d.credId), mod = CM.MODULES[d.module] || { title: d.title || 'Cloud vSocket site', cloud: d.cloud };
-    return `<section class="st-group"><div class="st-group-h"><div><b>${esc(d.name)} <span class="cbadge sm c-${esc(d.cloud)}">${CLOUD_ICON[d.cloud] || ''}</span></b><span class="muted">${esc(mod.title)}${d.siteName ? ` · site “${esc(d.siteName)}”` : ''}${d.region ? ` · ${esc(d.region)}` : ''} · ${c ? `credentials “${esc(c.name)}”` : '<span class="st-bad">its credentials were removed</span>'}${d.created ? ` · ${fmtWhen(d.created)}` : ''}</span></div>
-      <button class="btn ghost sm" data-act="cloud-destroy" data-n="${esc(d.name)}"${!wr || busy || !c ? ' disabled' : ''}${!c ? ' title="Add credentials for this cloud account again first"' : ''}>Destroy all ${d.resources.length}…</button></div>
+    const unfinished = d.ha && d.complete === false && d.resources.length;
+    return `<section class="st-group"><div class="st-group-h"><div><b>${esc(d.name)} <span class="cbadge sm c-${esc(d.cloud)}">${CLOUD_ICON[d.cloud] || ''}</span>${d.ha ? ' <span class="pill plain">HA</span>' : ''}${unfinished ? ' <span class="pill st-warn">Not finished</span>' : ''}</b><span class="muted">${esc(mod.title)}${d.siteName ? ` · site “${esc(d.siteName)}”` : ''}${d.region ? ` · ${esc(d.region)}` : ''} · ${c ? `credentials “${esc(c.name)}”` : '<span class="st-bad">its credentials were removed</span>'}${d.created ? ` · ${fmtWhen(d.created)}` : ''}</span>${unfinished ? '<span class="tagline st-warn">The step-by-step apply stopped part way. Finish deployment plans what’s missing and picks up where it stopped.</span>' : ''}</div>
+      <div class="st-acts">${unfinished ? `<button class="btn sm" data-act="cloud-resume" data-n="${esc(d.name)}"${!wr || busy || !c ? ' disabled' : ''}>Finish deployment…</button>` : ''}<button class="btn ghost sm" data-act="cloud-destroy" data-n="${esc(d.name)}"${!wr || busy || !c ? ' disabled' : ''}${!c ? ' title="Add credentials for this cloud account again first"' : ''}>Destroy all ${d.resources.length}…</button></div></div>
       <div class="tbl-wrap"><table class="tbl st-tbl"><thead><tr><th>Resource</th><th>Name</th><th>ID</th><th>Status</th></tr></thead><tbody>${d.resources.map(r => `<tr><td><code title="${esc(r.address)}">${esc(r.address.replace(/^module\.vsocket\.(module\.[^.]+\.)?/, ''))}</code></td><td>${esc(r.name || '—')}</td><td class="mono">${esc(r.id || '—')}</td><td>${r.tainted ? '<span class="pill st-bad plain">Tainted</span>' : '<span class="pill st-ok plain">In state</span>'}</td></tr>`).join('')}</tbody></table></div></section>`; }).join('');
 }
 Object.assign(ACT, {
+  'cloud-resume': async el => {
+    const name = el.dataset.n;
+    S.wbusy = `Planning what’s left of ${name}…`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
+    try { const r = await api('POST', '/api/cloud/plan-resume', { acct: S.acct, key: S.key, name }); if (r.ok) S.plan = r; else S.wErr = `Terraform ${r.step} failed:\n\n${r.output}`; }
+    catch (e) { S.wErr = e.message; }
+    S.wbusy = null; render(); return false;
+  },
   'cloud-destroy': async el => {
     const name = el.dataset.n;
     S.wbusy = `Planning destroy of ${name}…`; S.wErr = null; S.plan = null; S.applied = null; S.ackUnexpected = false; render();
@@ -245,19 +269,21 @@ const GUIDE = {
       ['Subscribe to the Cato vSocket image', 'AWS Marketplace › Discover products › “Cato Networks Virtual Socket” › View purchase options › Subscribe. Without it the VM can’t be launched. Do it in the AWS account you deploy into.'],
       ['Make an IAM user for deployments', 'Not your admin user. It needs rights to create VPCs, subnets, internet gateways, route tables, security groups, network interfaces, Elastic IPs, EC2 instances and encrypted EBS volumes, and to reboot instances. Reading service quotas is optional (the test uses it).'],
       ['Create an access key for that user', 'IAM › Users › the user › Security credentials › Create access key. Paste the key ID and secret straight into the console.'],
-      ['Have an EC2 key pair, and room for 2 Elastic IPs, in the region', 'The module asks for an existing key pair by name. A new-VPC deployment uses 2 Elastic IPs; AWS allows 5 per region unless you asked for more.']],
+      ['Have an EC2 key pair, and room for 2 Elastic IPs, in the region', 'The module asks for an existing key pair by name. A new-VPC deployment uses 2 Elastic IPs (HA: 4); AWS allows 5 per region unless you asked for more.'],
+      ['For HA vSockets: IAM rights too', 'HA creates an IAM role, policy and instance profile so the secondary can move the LAN route on failover. Give the deployment user iam:CreateRole, CreatePolicy, AttachRolePolicy, CreateInstanceProfile, AddRoleToInstanceProfile, PassRole and their delete/get/list counterparts. The region needs at least 2 availability zones.']],
     store: [['Access key ID', 'last 4 shown'], ['Secret access key', 'never shown again'], ['Session token', 'only for temporary keys'], ['Default region', 'e.g. us-east-2']],
     test: 'Test asks AWS who the key belongs to, then looks for the Cato image, key pairs and Elastic IPs in the region. It creates nothing. AWS checks the Marketplace subscription itself when the VM is created.',
-    ask: [['New VPC', 'Region, site name and type, VPC range, management/WAN/LAN subnets, the vSocket’s three IPs, allowed inbound ranges, instance type, key pair.'], ['Existing VPC', 'Region, site name and type, VPC, the three network interfaces (management, WAN, LAN), LAN subnet and the vSocket’s LAN IP, instance type, key pair.'], ['Optional', 'License ID, routed networks behind the vSocket.']],
-    know: ['AWS keeps the first 4 addresses of every subnet, so none of the vSocket’s IPs can be one of them.', 'AWS sites have no VLAN or DHCP ranges.', 'Cato’s module reboots the VM once after creating it, with the AWS CLI. The console does that step itself through the EC2 API, so the AWS CLI isn’t needed.'] },
+    ask: [['New VPC', 'Region, site name and type, VPC range, management/WAN/LAN subnets, the vSocket’s three IPs, allowed inbound ranges, instance type, key pair.'], ['Existing VPC', 'Region, site name and type, VPC, the three network interfaces (management, WAN, LAN), LAN subnet and the vSocket’s LAN IP, instance type, key pair.'], ['HA, new VPC', 'As a new VPC, with three subnets and three IPs per vSocket (two zones).'], ['HA, existing VPC', 'Six network interfaces, the management/WAN subnet IDs, each zone’s LAN subnet ID, range and LAN IP, and the LAN route table ID.'], ['Optional', 'License ID, routed networks behind the vSocket.']],
+    know: ['AWS keeps the first 4 addresses of every subnet, so none of the vSocket’s IPs can be one of them.', 'AWS sites have no VLAN or DHCP ranges.', 'Cato’s module reboots the VM once after creating it, with the AWS CLI. The console does that step itself through the EC2 API, so the AWS CLI isn’t needed.', 'HA takes 20–30 minutes: the console creates the primary, waits until it’s connected to Cato, adds the secondary in Cato, then creates and reboots the secondary. Cato’s module did those steps with shell commands; the console does them itself and shows each one.'] },
   azure: { once: [
       ['Accept the Cato vSocket image terms', 'Once per subscription. The credentials test offers to do it for you, or run this in Cloud Shell:', 'az vm image terms accept --publisher catonetworks --offer cato_socket --plan public-cato-socket'],
       ['Register an app (service principal)', 'Microsoft Entra ID › App registrations › New registration, for example “cato-vsocket-deploy”.'],
       ['Give it Contributor', 'On the subscription, or only on the resource group you deploy into. With only a resource group, name that group in every deployment.'],
-      ['Create a client secret', 'The app › Certificates & secrets › New client secret. Copy its Value (not the Secret ID) and note when it expires.']],
+      ['Create a client secret', 'The app › Certificates & secrets › New client secret. Copy its Value (not the Secret ID) and note when it expires.'],
+      ['For HA vSockets: role assignments too', 'HA gives a managed identity “Virtual Machine Contributor” on the LAN network interfaces and subnet, so the app also needs Owner or User Access Administrator where you deploy. Contributor alone can’t create role assignments.']],
     store: [['Tenant ID', 'last 4 shown'], ['Subscription ID', 'last 4 shown'], ['Client (application) ID', 'last 4 shown'], ['Client secret', 'never shown again'], ['Secret expiry date', 'for the 30-day warning']],
     test: 'Test signs in with the secret, reads the subscription and your rights on it, and checks the image terms. It creates nothing.',
-    ask: [['New VNet', 'Region, resource group (new or existing), VNet range, management/WAN/LAN subnets, the vSocket’s LAN IP, VM size, WAN bandwidth up and down.'], ['Existing VNet', 'Region, resource group, the three network interfaces by name (management, WAN, LAN), LAN subnet, the vSocket’s LAN IP, VM size, bandwidth.'], ['Optional', 'License ID, routed networks, static range translation.']],
+    ask: [['New VNet', 'Region, resource group (new or existing), VNet range, management/WAN/LAN subnets, the vSocket’s LAN IP, VM size, WAN bandwidth up and down.'], ['Existing VNet', 'Region, resource group, the three network interfaces by name (management, WAN, LAN), LAN subnet, the vSocket’s LAN IP, VM size, bandwidth.'], ['HA, new VNet', 'As a new VNet, with LAN IPs for both vSockets and a floating IP in the LAN subnet.'], ['HA, existing VNet', 'Resource group, VNet and LAN subnet names, LAN subnet range, floating IP, six network interfaces by name.'], ['Optional', 'License ID, routed networks, static range translation.']],
     know: ['Cato recommends applying Azure deployments one change at a time; the console does that for you (Terraform parallelism 1).', 'The module makes a random admin user and password for the VM. Terraform keeps them in the deployment’s state file in the console’s data folder on this computer.', 'Client secrets expire. A deployment can’t be changed or destroyed with an expired secret: replace the values first.'] },
   gcp: { once: [
       ['Turn on the Compute Engine API', 'In the project you deploy into: APIs & Services › Enable APIs › Compute Engine API.'],

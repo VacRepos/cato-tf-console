@@ -332,17 +332,27 @@ function cloudConfig({ account, url, modId, inputs, region, project, name }) {
   cfg.provider[cl.tf] = mod.cloud === 'aws' ? { region } : mod.cloud === 'azure' ? { features: {} } : { project, region, zone: inputs.zone };
   const tagKey = CLOUD_TAGS[mod.cloud], tags = mod.cloud === 'gcp' ? { 'created-by': 'cato-tf-console', deployment: name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 63) } : { CreatedBy: 'Cato TF Console', CatoTfDeployment: name };
   cfg.module = { vsocket: { source: `./modules/${mod.root}`, ...inputs, [tagKey]: tags } };
+  if (mod.ha) {
+    // false only for the preview plan you approve; the steps that apply it keep the default (true).
+    cfg.variable.ctfc_require_secondary = { type: 'bool', default: true };
+    cfg.module.vsocket.ctfc_require_secondary = '${var.ctfc_require_secondary}';
+  }
   return cfg;
 }
 function cloudArgs(mod) { return mod && mod.parallelism ? [`-parallelism=${mod.parallelism}`] : []; }
 async function cloudPlanIn(dir, token, extra, destroy, mod) {
   const init = await run(['init', '-input=false', '-no-color'], dir, token, 30 * 60 * 1000, extra);
   if (init.code !== 0) return { ok: false, step: 'init', output: init.stdout + init.stderr };
-  const plan = await run(['plan', '-input=false', '-no-color', ...(destroy ? ['-destroy'] : []), ...cloudArgs(mod), '-out=pending.tfplan'], dir, token, 30 * 60 * 1000, extra);
+  // HA: the preview covers the whole deployment, before Cato has the secondary vSocket.
+  const haVars = mod && mod.ha ? ['-var=ctfc_require_secondary=false'] : [];
+  const plan = await run(['plan', '-input=false', '-no-color', ...(destroy ? ['-destroy'] : []), ...haVars, ...cloudArgs(mod), '-out=pending.tfplan'], dir, token, 30 * 60 * 1000, extra);
   if (plan.code !== 0) return { ok: false, step: 'plan', output: plan.stdout + plan.stderr };
   const show = await run(['show', '-json', 'pending.tfplan'], dir, token, 120000, extra);
   let summary = null, addresses = [];
-  try { const j = JSON.parse(show.stdout), want = destroy ? 'delete' : 'create'; addresses = (j.resource_changes || []).filter(rc => rc.change.actions.includes(want)).map(rc => rc.address); summary = summarize(j, addresses); } catch (e) { }
+  try {
+    const j = JSON.parse(show.stdout), want = destroy ? 'delete' : 'create'; addresses = (j.resource_changes || []).filter(rc => rc.change.actions.includes(want)).map(rc => rc.address); summary = summarize(j, addresses);
+    if (mod && mod.ha && !destroy) fs.writeFileSync(path.join(dir, HA_APPROVED), JSON.stringify(changesOf(j), null, 2));
+  } catch (e) { }
   return { ok: true, output: plan.stdout, summary, addresses };
 }
 // Plan a new cloud deployment. cred: { id, cloud, env, hide, project } from the server's credential store.
@@ -355,18 +365,18 @@ function planCloud({ account, url, token, name, modId, values, cred }) {
     if (pendingMeta(adir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
     const dir = cloudDir(account.id, name);
     if (fs.existsSync(dir)) throw uerr(`A cloud deployment called ${name} already exists in this account. Pick another name.`);
-    const { inputs, errs } = CM.buildInputs(modId, values || {}, { name, cred: { project: cred.project } });
+    const { inputs, errs } = CM.buildInputs(modId, values || {}, { name, cred: { project: cred.project, subscriptionId: cred.subscriptionId } });
     if (Object.keys(errs).length) return { ok: false, step: 'check', errs, output: Object.entries(errs).map(([k, e]) => `${k}: ${e}`).join('\n') };
     const region = CM.regionOf(modId, values);
     fs.mkdirSync(path.join(dir, 'modules'), { recursive: true });
     for (const d of mod.dirs) fs.cpSync(path.join(MODULES_DIR, d), path.join(dir, 'modules', d), { recursive: true });
     fs.writeFileSync(path.join(dir, 'main.tf.json'), JSON.stringify(cloudConfig({ account, url, modId, inputs, region, project: cred.project, name }), null, 2));
-    fs.writeFileSync(path.join(dir, 'cloud.json'), JSON.stringify({ module: modId, cloud: mod.cloud, title: mod.title, credId: cred.id, region, siteName: inputs.site_name || '', values, created: null, planned: new Date().toISOString() }, null, 2));
+    fs.writeFileSync(path.join(dir, 'cloud.json'), JSON.stringify({ module: modId, cloud: mod.cloud, title: mod.title, credId: cred.id, region, siteName: inputs.site_name || '', values, ...(mod.ha ? { ha: true, complete: false } : {}), created: null, planned: new Date().toISOString() }, null, 2));
     const r = await cloudPlanIn(dir, token, cred, false, mod);
     if (!r.ok) { clearPlan(dir); fs.rmSync(dir, { recursive: true, force: true }); return { ok: false, step: r.step, output: r.output }; }
     const runId = crypto.randomBytes(6).toString('hex'), address = `${mod.title}: ${name}`;
     fs.writeFileSync(path.join(adir, 'pending.json'), JSON.stringify({ runId, kind: 'create', cloud: name, credId: cred.id, addresses: r.addresses, address, file: null, name, created: new Date().toISOString() }));
-    return { ok: true, runId, kind: 'create', cloud: name, addresses: r.addresses, address, output: r.output, summary: r.summary };
+    return { ok: true, runId, kind: 'create', cloud: name, ha: !!mod.ha, addresses: r.addresses, address, output: r.output, summary: r.summary };
   });
 }
 function planCloudDestroy({ account, url, token, name, cred }) {
@@ -384,6 +394,181 @@ function planCloudDestroy({ account, url, token, name, cred }) {
     return { ok: true, runId, kind: 'destroy', cloud: name, addresses: r.addresses, address, output: r.output, summary: r.summary };
   });
 }
+// An HA deployment that stopped part way (a step failed, or the console was closed): plan the rest.
+function planCloudResume({ account, url, token, name, cred }) {
+  return withLock(account.id, async () => {
+    const adir = wsDir(account.id), dir = cloudDir(account.id, name), m = LABEL_RE.test(name || '') && cloudMeta(dir);
+    if (!m) throw uerr(`There is no cloud deployment called ${name} in this account.`);
+    const mod = CM.MODULES[m.module];
+    if (!mod || !mod.ha || m.complete) throw uerr(`${name} doesn't need finishing.`);
+    if (pendingMeta(adir)) throw uerr('A plan is already waiting for this account. Apply it or discard it first.');
+    if (!cred || cred.cloud !== m.cloud) throw uerr(`Pick ${CM.CLOUDS[m.cloud].name} credentials for this deployment.`);
+    const main = readCfg(path.join(dir, 'main.tf.json'));
+    if (main) { const fresh = providerCfg(account, url); main.provider.cato = fresh.provider.cato; fs.writeFileSync(path.join(dir, 'main.tf.json'), JSON.stringify(main, null, 2)); }
+    const r = await cloudPlanIn(dir, token, cred, false, mod);
+    if (!r.ok) { clearHa(dir); clearPlan(dir); return { ok: false, step: r.step, output: r.output }; }
+    const runId = crypto.randomBytes(6).toString('hex'), address = `${mod.title}: ${name}`;
+    fs.writeFileSync(path.join(adir, 'pending.json'), JSON.stringify({ runId, kind: 'create', resume: true, cloud: name, credId: cred.id, addresses: r.addresses, address, file: null, name, created: new Date().toISOString() }));
+    return { ok: true, runId, kind: 'create', resume: true, ha: true, cloud: name, addresses: r.addresses, address, output: r.output, summary: r.summary };
+  });
+}
+
+/* ---------- HA vSocket sites: apply in steps ----------
+   Cato's HA modules ran shell commands between resources: reboot the primary (AWS CLI), sleep ~8 minutes,
+   add the secondary vSocket with curl, sleep, create the secondary, reboot it, sleep 5 minutes. The vendored
+   copies have none of that. The console applies the module in three Terraform steps and does the rest itself:
+     1. everything up to the primary vSocket        -> (AWS) reboot it, wait until it is connected in Cato
+                                                       -> add the secondary in Cato, wait for its serial
+     2. the secondary vSocket                        -> (AWS) reboot it, wait until it is connected
+     3. the rest (routed ranges, license)
+   Each step is planned again and checked against the plan you approved: it may only create or change what
+   that plan listed, with the same action. Any other change stops the run. */
+const HA_APPROVED = 'ha-approved.json', HA_STEP = 'ha-step.tfplan';
+function clearHa(dir) { for (const f of [HA_APPROVED, HA_STEP]) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { } } }
+function changesOf(planJson) {
+  return (planJson.resource_changes || []).map(rc => ({ address: rc.address, actions: rc.change.actions }))
+    .filter(c => !c.actions.every(a => a === 'no-op' || a === 'read'));
+}
+// module.vsocket.module.cato_socket_site.aws_instance.x["k"] -> aws_instance.x (data sources keep "data.")
+const baseAddr = a => String(a).replace(/^(module\.[^.\[]+(\[[^\]]*\])?\.)+/, '').replace(/\[[^\]]*\]$/, '');
+const modPrefix = a => (/^((?:module\.[^.\[]+(?:\[[^\]]*\])?\.)+)/.exec(String(a)) || ['', ''])[1];
+// The -target list for step 1 or 2 (step 3 has none: it applies everything that is left).
+function haTargets(approved, mod, step) {
+  const ha = mod.ha, later = new Set([...ha.phase2, ...ha.phase3]), only = new Set(ha.phase2);
+  const creates = approved.filter(c => c.actions.includes('create') || c.actions.includes('update'));
+  const pick = step === 1 ? creates.filter(c => !later.has(baseAddr(c.address))) : creates.filter(c => only.has(baseAddr(c.address)));
+  const out = pick.map(c => c.address);
+  if (step === 1 && out.length && ha.phase1Extra) {
+    const site = approved.find(c => baseAddr(c.address) === (ha.kind === 'aws' ? 'cato_socket_site.aws-site' : 'cato_socket_site.azure-site'));
+    const pre = modPrefix(site ? site.address : out[0]);
+    out.push(...ha.phase1Extra.map(x => pre + x));
+  }
+  return out;
+}
+// Raw state (with attributes), for the values the HA steps need.
+function stateRaw(dir) { return readCfg(path.join(dir, 'terraform.tfstate')) || { resources: [] }; }
+function stateAttr(st, mode, base, attr) {
+  for (const r of st.resources || []) {
+    if (r.mode !== mode || `${r.type}.${r.name}` !== base) continue;
+    for (const i of r.instances || []) if (i.attributes && i.attributes[attr] != null) return String(i.attributes[attr]);
+  }
+  return null;
+}
+// What Cato's add-secondary call needs, from the deployment's inputs and state.
+function haSecondaryInput(modId, inputs, st) {
+  if (modId === 'aws-ha-vpc') return { eniIpAddress: inputs.lan_eni_secondary_ip, eniIpSubnet: inputs.subnet_range_lan_secondary, routeTableId: stateAttr(st, 'managed', 'aws_route_table.lanrt', 'id') };
+  if (modId === 'aws-ha') return { eniIpAddress: inputs.lan_local_secondary_ip, eniIpSubnet: inputs.native_network_range_secondary, routeTableId: inputs.lan_route_table_id };
+  if (modId === 'azure-ha-vnet') return { floatingIp: inputs.floating_ip, interfaceIp: inputs.lan_ip_secondary };
+  if (modId === 'azure-ha') return { floatingIp: inputs.floating_ip, interfaceIp: stateAttr(st, 'data', 'azurerm_network_interface.lan_secondary', 'private_ip_address') };
+  return null;
+}
+const HA_WAIT = () => ({ poll: Number(process.env.CTFC_HA_POLL_MS || 20000), primary: Number(process.env.CTFC_HA_PRIMARY_WAIT_MS || 25 * 60000), serial: Number(process.env.CTFC_HA_SERIAL_WAIT_MS || 5 * 60000), secondary: Number(process.env.CTFC_HA_SECONDARY_WAIT_MS || 15 * 60000), reboot: Number(process.env.CTFC_REBOOT_WAIT_MS || 15000) });
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+async function haApplyStep(dir, token, cred, mod, targets, approved) {
+  const args = ['plan', '-input=false', '-no-color', ...cloudArgs(mod), ...targets.map(t => `-target=${t}`), `-out=${HA_STEP}`];
+  const p = await run(args, dir, token, 30 * 60 * 1000, cred);
+  if (p.code !== 0) return { ok: false, output: p.stdout + p.stderr };
+  const show = await run(['show', '-json', HA_STEP], dir, token, 120000, cred);
+  let ch; try { ch = changesOf(JSON.parse(show.stdout)); } catch (e) { return { ok: false, output: 'Couldn’t read the plan for this step.' }; }
+  if (!ch.length) return { ok: true, skipped: true, created: [], output: '' };
+  const want = new Map(approved.map(c => [c.address, c.actions.join()]));
+  const extra = ch.filter(c => want.get(c.address) !== c.actions.join());
+  if (extra.length) return { ok: false, output: `Stopped: this step would ${extra.map(c => `${c.actions.join('+')} ${c.address}`).join(', ')}, which the plan you approved didn’t include. Nothing was applied in this step.\n\n${p.stdout}` };
+  const a = await run(['apply', '-input=false', '-no-color', ...cloudArgs(mod), HA_STEP], dir, token, 60 * 60 * 1000, cred);
+  try { fs.unlinkSync(path.join(dir, HA_STEP)); } catch (e) { }
+  return { ok: a.code === 0, created: ch.filter(c => c.actions.includes('create')).map(c => c.address), output: a.stdout + (a.code !== 0 ? '\n' + a.stderr : '') };
+}
+// ops (from the server): step(id, state, detail), siteStatus(siteId), addSecondary(kind, siteId, input), reboot(instanceId)
+async function applyCloudHa(account, adir, meta, token, cred, ops) {
+  const dir = cloudDir(account.id, meta.cloud), m = cloudMeta(dir) || {}, mod = CM.MODULES[m.module], W = HA_WAIT();
+  const approved = readCfg(path.join(dir, HA_APPROVED)) || [];
+  const say = (id, state, detail) => { try { ops.step(id, state, detail); } catch (e) { } };
+  let log = '', ok = false;
+  const add = (title, text) => { if (text && text.trim()) log += `\n===== ${title} =====\n${text.trim()}\n`; };
+  const instanceId = label => (readState(dir).resources.find(r => r.type === 'aws_instance' && r.label === label) || {}).id || null;
+  const siteId = () => stateAttr(stateRaw(dir), 'managed', m.cloud === 'aws' ? 'cato_socket_site.aws-site' : 'cato_socket_site.azure-site', 'id');
+  async function waitFor(id, what, maxMs, test) {
+    const t0 = Date.now();
+    for (;;) {
+      let s = null; try { s = await ops.siteStatus(siteId()); } catch (e) { say(id, 'run', `Asking Cato failed (${e.message}); trying again.`); }
+      if (s && test(s)) return s;
+      const left = maxMs - (Date.now() - t0); if (left <= 0) return null;
+      say(id, 'run', `${what} · ${Math.round((Date.now() - t0) / 60000)} of up to ${Math.round(maxMs / 60000)} min`);
+      await sleep(Math.min(W.poll, left));
+    }
+  }
+  try {
+    // 1. Primary
+    say('p1', 'run', 'Terraform: network, Cato site, primary vSocket');
+    const t1 = haTargets(approved, mod, 1);
+    const s1 = t1.length ? await haApplyStep(dir, token, cred, mod, t1, approved) : { ok: true, skipped: true, created: [] };
+    add('Step 1: primary vSocket', s1.output);
+    if (!s1.ok) { say('p1', 'fail', 'Terraform stopped. See the output.'); throw new Error('step1'); }
+    say('p1', s1.skipped ? 'skip' : 'done', s1.skipped ? 'Already there.' : `${s1.created.length} created.`);
+    const sid = siteId();
+    if (!sid) { add('Step 1', 'The Cato site isn’t in the deployment’s state, so the console can’t go on.'); say('p1', 'fail', 'No Cato site in state.'); throw new Error('nosite'); }
+    if (m.cloud === 'aws' && s1.created.some(a => baseAddr(a) === 'aws_instance.primary_vsocket')) {
+      say('r1', 'run', 'Rebooting the primary once, as Cato’s module does'); await sleep(W.reboot);
+      const id = instanceId('primary_vsocket');
+      try { await ops.reboot(id); say('r1', 'done', `Rebooted ${id}.`); add('Reboot', `Rebooted ${id} (primary) once.`); }
+      catch (e) { say('r1', 'warn', `Couldn’t reboot ${id}: ${e.message}`); add('Reboot', `Couldn’t reboot ${id} (${e.message}). Reboot it once in the EC2 console.`); }
+    } else say('r1', 'skip', m.cloud === 'aws' ? 'Not needed: the primary already existed.' : 'Not needed in Azure.');
+    // 2. Secondary in Cato
+    let st = null; try { st = await ops.siteStatus(sid); } catch (e) { }
+    if (st && st.secondary) { say('w1', 'skip', 'Cato already has the secondary.'); say('a2', 'skip', `Secondary ${st.secondary.serial} is already in the site.`); }
+    else {
+      say('w1', 'run', 'Waiting for the primary to connect to Cato');
+      const c = await waitFor('w1', 'Waiting for the primary to connect', W.primary, s => s.connected || (s.primary && s.primary.connected));
+      if (!c) {
+        say('w1', 'fail', `Not connected after ${Math.round(W.primary / 60000)} minutes.`);
+        add('Waiting for the primary', `The primary vSocket didn’t connect to Cato within ${Math.round(W.primary / 60000)} minutes. Check it in the CMA (site ${m.siteName || sid}) and in your cloud console. When it’s connected, use Finish deployment on States: the console picks up from here.`);
+        throw new Error('wait');
+      }
+      say('w1', 'done', 'Connected.');
+      say('a2', 'run', 'Adding the secondary vSocket in Cato');
+      const input = haSecondaryInput(m.module, readMainInputs(dir), stateRaw(dir));
+      if (!input || Object.values(input).some(v => !v)) { say('a2', 'fail', 'Missing values for the secondary.'); add('Adding the secondary', `The console couldn’t find every value Cato needs to add the secondary (${JSON.stringify(input)}).`); throw new Error('input'); }
+      try { await ops.addSecondary(mod.ha.kind, sid, input); add('Adding the secondary', `Cato added the secondary vSocket to site ${sid} (${Object.entries(input).map(([k, v]) => `${k} ${v}`).join(', ')}).`); }
+      catch (e) { say('a2', 'fail', e.message); add('Adding the secondary', e.message); throw new Error('add'); }
+      const g = await waitFor('a2', 'Waiting for Cato to give the secondary a serial', W.serial, s => !!(s.secondary && s.secondary.serial));
+      if (!g) { say('a2', 'fail', 'Cato hasn’t listed the secondary yet.'); add('Adding the secondary', 'Cato accepted the secondary but hasn’t listed it yet. Use Finish deployment on States in a few minutes.'); throw new Error('serial'); }
+      say('a2', 'done', `Secondary ${g.secondary.serial}.`);
+    }
+    // 3. Secondary in the cloud
+    say('p2', 'run', 'Terraform: secondary vSocket');
+    const t2 = haTargets(approved, mod, 2);
+    const s2 = t2.length ? await haApplyStep(dir, token, cred, mod, t2, approved) : { ok: true, skipped: true, created: [] };
+    add('Step 2: secondary vSocket', s2.output);
+    if (!s2.ok) { say('p2', 'fail', 'Terraform stopped. See the output.'); throw new Error('step2'); }
+    say('p2', s2.skipped ? 'skip' : 'done', s2.skipped ? 'Already there.' : `${s2.created.length} created.`);
+    if (m.cloud === 'aws' && s2.created.some(a => baseAddr(a) === 'aws_instance.secondary_vsocket')) {
+      say('r2', 'run', 'Rebooting the secondary once'); await sleep(W.reboot);
+      const id = instanceId('secondary_vsocket');
+      try { await ops.reboot(id); say('r2', 'done', `Rebooted ${id}.`); add('Reboot', `Rebooted ${id} (secondary) once.`); }
+      catch (e) { say('r2', 'warn', `Couldn’t reboot ${id}: ${e.message}`); add('Reboot', `Couldn’t reboot ${id} (${e.message}). Reboot it once in the EC2 console.`); }
+    } else say('r2', 'skip', m.cloud === 'aws' ? 'Not needed.' : 'Done by Cato’s module in Azure.');
+    say('w2', 'run', 'Waiting for the secondary to connect');
+    const c2 = await waitFor('w2', 'Waiting for the secondary to connect', W.secondary, s => !!(s.secondary && s.secondary.connected));
+    say('w2', c2 ? 'done' : 'warn', c2 ? 'Connected.' : `Not connected after ${Math.round(W.secondary / 60000)} minutes; going on. Check it in the CMA.`);
+    if (!c2) add('Waiting for the secondary', 'The secondary vSocket hadn’t connected yet when the console went on. Check the site’s HA status in the CMA.');
+    // 4. The rest
+    say('p3', 'run', 'Terraform: routed ranges, license');
+    const s3 = await haApplyStep(dir, token, cred, mod, [], approved);
+    add('Step 3: routed ranges and license', s3.output);
+    if (!s3.ok) { say('p3', 'fail', 'Terraform stopped. See the output.'); throw new Error('step3'); }
+    say('p3', s3.skipped ? 'skip' : 'done', s3.skipped ? 'Nothing left to add.' : `${s3.created.length} created.`);
+    ok = true;
+  } catch (e) { if (!['step1', 'step2', 'step3', 'nosite', 'wait', 'input', 'add', 'serial'].includes(e.message)) { add('Error', e.stack || e.message); } }
+  clearPlan(dir); clearPlan(adir); clearHa(dir);
+  const st = readState(dir), kept = st.resources.map(x => x.address);
+  if (kept.length) fs.writeFileSync(path.join(dir, 'cloud.json'), JSON.stringify({ ...m, created: m.created || new Date().toISOString(), complete: ok }, null, 2));
+  else fs.rmSync(dir, { recursive: true, force: true });
+  const failed = (meta.addresses || []).filter(a => !kept.includes(a));
+  return { ok, kind: 'create', ha: true, address: meta.address, addresses: meta.addresses || [], cloud: meta.cloud, cloudType: m.cloud, region: m.region, credId: m.credId, instances: [], inState: kept.length > 0, kept, failed, output: log.trim() };
+}
+function readMainInputs(dir) { const j = readCfg(path.join(dir, 'main.tf.json')); return (j && j.module && j.module.vsocket) || {}; }
+const isHaPlan = (account, meta) => { if (!meta || !meta.cloud || meta.kind !== 'create') return false; const m = cloudMeta(cloudDir(account.id, meta.cloud)) || {}; return !!(CM.MODULES[m.module] || {}).ha; };
+
 async function applyCloud(account, adir, meta, token, cred) {
   const dir = cloudDir(account.id, meta.cloud), m = cloudMeta(dir) || {};
   const r = await run(['apply', '-input=false', '-no-color', ...cloudArgs(CM.MODULES[m.module]), 'pending.tfplan'], dir, token, 60 * 60 * 1000, cred);
@@ -396,10 +581,11 @@ async function applyCloud(account, adir, meta, token, cred) {
   return { ok: r.code === 0, kind: meta.kind, address: meta.address, addresses: meta.addresses || [], cloud: meta.cloud, cloudType: m.cloud, region: m.region, credId: m.credId, instances, inState: kept.length > 0, kept, failed, output: r.stdout + (r.code !== 0 ? '\n' + r.stderr : '') };
 }
 
-function apply({ account, token, runId, cred }) {
+function apply({ account, token, runId, cred, ha }) {
   return withLock(account.id, async () => {
     const dir = wsDir(account.id), meta = pendingMeta(dir);
     if (!meta || meta.runId !== runId) throw uerr('This plan is no longer current. Run the plan again.');
+    if (meta.cloud && isHaPlan(account, meta)) { if (!ha) throw uerr('This HA plan needs the console’s step-by-step apply.'); return applyCloudHa(account, dir, meta, token, cred, ha); }
     if (meta.cloud) return applyCloud(account, dir, meta, token, cred);
     const r = await run(['apply', '-input=false', '-no-color', 'pending.tfplan'], dir, token);
     const state = await stateList(dir, token);
@@ -434,7 +620,7 @@ function apply({ account, token, runId, cred }) {
 function discard({ account }) {
   const dir = wsDir(account.id), meta = pendingMeta(dir);
   if (meta && meta.cloud) {
-    const cd = cloudDir(account.id, meta.cloud); clearPlan(cd);
+    const cd = cloudDir(account.id, meta.cloud); clearPlan(cd); clearHa(cd);
     if (meta.kind === 'create' && !readState(cd).resources.length) fs.rmSync(cd, { recursive: true, force: true });
     clearPlan(dir); return { ok: true };
   }
@@ -466,4 +652,4 @@ function stateView({ account }) {
   return { groups, unmanaged, clouds: cloudList(account.id), total: st.resources.length, updated: st.updated, pending: pendingMeta(dir), folder: dir };
 }
 
-module.exports = { planCloud, planCloudDestroy, cloudList, pendingFor: account => pendingMeta(wsDir(account.id)), tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDeployment, planDestroy, planUpdate, resourceConfig, apply, discard, forget, resources, stateView, DEFAULT_PROVIDER_VERSION, LABEL_RE };
+module.exports = { planCloud, planCloudDestroy, planCloudResume, isHaPlan, haTargets, haSecondaryInput, baseAddr, cloudList, pendingFor: account => pendingMeta(wsDir(account.id)), tfVersion, terraformPath, fetchSchema, schemaSummary, planCreate, planDeployment, planDestroy, planUpdate, resourceConfig, apply, discard, forget, resources, stateView, DEFAULT_PROVIDER_VERSION, LABEL_RE };

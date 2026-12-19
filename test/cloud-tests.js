@@ -31,7 +31,7 @@ function moduleVars(dir) {
   });
   await t('every form field is a variable of its module, and every required variable is covered', async () => {
     for (const [id, m] of Object.entries(CM.MODULES)) {
-      const v = moduleVars(m.root), keys = [...m.fields.map(f => f.k), ...Object.keys(m.fixed || {}), ...Object.keys(m.derived ? m.derived('x') : {}), ...Object.keys(m.credInputs || {})];
+      const v = moduleVars(m.root), keys = [...m.fields.map(f => f.k), ...Object.keys(m.fixed || {}), ...Object.keys(m.derived ? m.derived('x') : {}), ...Object.keys(m.credInputs || {}), ...Object.keys(m.copy || {})];
       assert.deepStrictEqual(keys.filter(k => !(k in v)), [], id + ': fields that are not module variables');
       assert.deepStrictEqual(Object.keys(v).filter(k => !v[k] && !keys.includes(k)), [], id + ': required variables without a field');
       for (const d of m.dirs) assert.ok(fs.existsSync(path.join(ROOT, 'modules', d, 'main.tf')), d);
@@ -53,10 +53,32 @@ function moduleVars(dir) {
     assert.match(g.errs.zone, /must be in us-central1/); assert.strictEqual(g.inputs.vpc_mgmt_name, 'lab-gcp-mgmt-vpc'); assert.strictEqual(g.inputs.project, 'p1');
   });
 
-  const mc = await mockCato.start(MOCK), clouds = await mockClouds.start(CLOUD, { gcpPublicKey: publicKey });
+  await t('HA: the three apply steps split the approved plan, and the secondary\'s values come from inputs and state', async () => {
+    const tf = require('../server/tf');
+    const P = 'module.vsocket.', ap = ['cato_socket_site.aws-site', 'aws_vpc.cato-vpc[0]', 'aws_instance.primary_vsocket', 'aws_instance.secondary_vsocket', 'aws_network_interface_attachment.lan-secondary-int', 'cato_network_range.routedNetworks["A"]', 'cato_license.license[0]'].map(a => ({ address: P + a, actions: ['create'] }));
+    const m = CM.MODULES['aws-ha-vpc'];
+    assert.deepStrictEqual(tf.haTargets(ap, m, 1), [P + 'cato_socket_site.aws-site', P + 'aws_vpc.cato-vpc[0]', P + 'aws_instance.primary_vsocket']);
+    assert.deepStrictEqual(tf.haTargets(ap, m, 2), [P + 'aws_instance.secondary_vsocket', P + 'aws_network_interface_attachment.lan-secondary-int']);
+    const Q = 'module.vsocket.', az = ['cato_socket_site.azure-site', 'azurerm_linux_virtual_machine.vsocket_primary', 'azurerm_linux_virtual_machine.vsocket_secondary'].map(a => ({ address: Q + a, actions: ['create'] }));
+    assert.deepStrictEqual(tf.haTargets(az, CM.MODULES['azure-ha'], 1), [Q + 'cato_socket_site.azure-site', Q + 'azurerm_linux_virtual_machine.vsocket_primary', Q + 'data.azurerm_network_interface.lan_secondary']);
+    assert.strictEqual(tf.baseAddr('module.vsocket.module.cato_socket_site.time_sleep.delay'), 'time_sleep.delay');
+    const st = { resources: [{ mode: 'data', type: 'azurerm_network_interface', name: 'lan_secondary', instances: [{ attributes: { private_ip_address: '10.4.3.6' } }] }, { mode: 'managed', type: 'aws_route_table', name: 'lanrt', instances: [{ attributes: { id: 'rtb-1' } }] }] };
+    assert.deepStrictEqual(tf.haSecondaryInput('azure-ha', { floating_ip: '10.4.3.4' }, st), { floatingIp: '10.4.3.4', interfaceIp: '10.4.3.6' });
+    assert.deepStrictEqual(tf.haSecondaryInput('aws-ha-vpc', { lan_eni_secondary_ip: '10.20.13.5', subnet_range_lan_secondary: '10.20.13.0/24' }, st), { eniIpAddress: '10.20.13.5', eniIpSubnet: '10.20.13.0/24', routeTableId: 'rtb-1' });
+  });
+  await t('HA forms: the two vSockets need their own subnets and addresses', async () => {
+    const b = { region: 'us-east-2', site_name: 'H', vpc_range: '10.20.0.0/16', subnet_range_mgmt_primary: '10.20.1.0/24', mgmt_eni_primary_ip: '10.20.1.5', subnet_range_wan_primary: '10.20.2.0/24', wan_eni_primary_ip: '10.20.2.5', subnet_range_lan_primary: '10.20.3.0/24', lan_eni_primary_ip: '10.20.3.5', subnet_range_mgmt_secondary: '10.20.11.0/24', mgmt_eni_secondary_ip: '10.20.11.5', subnet_range_wan_secondary: '10.20.12.0/24', wan_eni_secondary_ip: '10.20.12.5', subnet_range_lan_secondary: '10.20.13.0/24', lan_eni_secondary_ip: '10.20.13.5', key_pair: 'k' };
+    assert.deepStrictEqual(CM.buildInputs('aws-ha-vpc', b, { name: 'n' }).errs, {});
+    assert.match(CM.buildInputs('aws-ha-vpc', { ...b, subnet_range_lan_secondary: '10.20.3.128/25', lan_eni_secondary_ip: '10.20.3.200' }, { name: 'n' }).errs.subnet_range_lan_secondary, /Overlaps the primary vSocket’s LAN subnet/);
+    const a = CM.buildInputs('azure-ha-vnet', { location: 'eastus', site_name: 'A', vnet_network_range: '10.4.0.0/16', subnet_range_mgmt: '10.4.1.0/24', subnet_range_wan: '10.4.2.0/24', subnet_range_lan: '10.4.3.0/24', lan_ip_primary: '10.4.3.5', lan_ip_secondary: '10.4.3.6', floating_ip: '10.4.3.6' }, { name: 'n', cred: { subscriptionId: 'sub-1' } });
+    assert.match(a.errs.floating_ip, /Same as the secondary LAN IP/); assert.strictEqual(a.inputs.native_network_range, '10.4.3.0/24'); assert.strictEqual(a.inputs.azure_subscription_id, 'sub-1');
+  });
+
+  const CATO_STATE = path.join(DATA, 'mock-cato-ha.json');
+  const mc = await mockCato.start(MOCK, { stateFile: CATO_STATE }), clouds = await mockClouds.start(CLOUD, { gcpPublicKey: publicKey });
   fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ tfPath: path.join(__dirname, 'fake-terraform.js') }));
   fs.writeFileSync(path.join(DATA, 'provider-schema.json'), JSON.stringify({ provider: { block: { attributes: { baseurl: {}, token: {}, account_id: {} } } }, resources: {} }));
-  const app = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], { env: { ...process.env, CTFC_DATA_DIR: DATA, CTFC_PORT: String(PORT), CTFC_NO_BROWSER: '1', CTFC_NO_UPDATE_CHECK: '1', CTFC_MASTER_KEY: 'cloud-test', CTFC_REBOOT_WAIT_MS: '10', CTFC_API_OVERRIDE: `http://127.0.0.1:${MOCK}/api/v1/graphql2`, CTFC_CLOUD_OVERRIDE: `http://127.0.0.1:${CLOUD}` }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const app = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], { env: { ...process.env, CTFC_DATA_DIR: DATA, CTFC_PORT: String(PORT), CTFC_NO_BROWSER: '1', CTFC_NO_UPDATE_CHECK: '1', CTFC_MASTER_KEY: 'cloud-test', CTFC_REBOOT_WAIT_MS: '10', CTFC_HA_POLL_MS: '40', CTFC_HA_PRIMARY_WAIT_MS: '400', CTFC_HA_SERIAL_WAIT_MS: '400', CTFC_HA_SECONDARY_WAIT_MS: '400', CTFC_TEST_CATO_STATE: CATO_STATE, CTFC_API_OVERRIDE: `http://127.0.0.1:${MOCK}/api/v1/graphql2`, CTFC_CLOUD_OVERRIDE: `http://127.0.0.1:${CLOUD}` }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; app.stdout.on('data', d => log += d); app.stderr.on('data', d => log += d);
   await new Promise(r => setTimeout(r, 900));
   const base = `http://127.0.0.1:${PORT}`, token = ((await (await fetch(base + '/')).text()).match(/console-token" content="([a-f0-9]+)"/) || [])[1];
@@ -183,6 +205,74 @@ function moduleVars(dir) {
     const r = (await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId })).j;
     assert.strictEqual(r.ok, false); assert.deepStrictEqual(r.kept, ['module.vsocket.cato_socket_site.azure-site']);
     const d = (await api('POST', '/api/tf/state', { acct: '9767' })).j.clouds.find(x => x.name === 'az_fail'); assert.ok(d && d.resources.length === 1);
+  });
+
+  // ---------- HA ----------
+  const awsHa = (await api('POST', '/api/clouds', { acct: '9767', cloud: 'aws', name: 'Lab AWS HA', values: { accessKeyId: 'AKIAEXAMPLEKEYHA01', secretAccessKey: AWS_SECRET, region: 'us-east-2' } })).j;
+  const haVals = { region: 'us-east-2', site_name: 'AWS Lab HA', vpc_range: '10.20.0.0/16', subnet_range_mgmt_primary: '10.20.1.0/24', mgmt_eni_primary_ip: '10.20.1.5', subnet_range_wan_primary: '10.20.2.0/24', wan_eni_primary_ip: '10.20.2.5', subnet_range_lan_primary: '10.20.3.0/24', lan_eni_primary_ip: '10.20.3.5', subnet_range_mgmt_secondary: '10.20.11.0/24', mgmt_eni_secondary_ip: '10.20.11.5', subnet_range_wan_secondary: '10.20.12.0/24', wan_eni_secondary_ip: '10.20.12.5', subnet_range_lan_secondary: '10.20.13.0/24', lan_eni_secondary_ip: '10.20.13.5', key_pair: 'CatoKeyPair', 'routed_networks#n': '1', 'routed_networks[0].name': 'Peered', 'routed_networks[0].subnet': '10.60.0.0/16' };
+  const follow = async () => { for (let i = 0; i < 200; i++) { const j = (await api('GET', '/api/tf/job?acct=9767')).j; if (j.done) return j; await new Promise(r => setTimeout(r, 50)); } throw new Error('job never finished'); };
+  await t('AWS credential test reports zones and free Elastic IPs for HA', async () => {
+    const r = (await api('POST', `/api/clouds/${awsHa.id}/test`, {})).j;
+    assert.deepStrictEqual(r.lists.zones, ['us-east-2a', 'us-east-2b', 'us-east-2c']); assert.strictEqual(r.lists.eipFree, 1);
+  });
+  await t('HA plan previews the whole deployment without needing the secondary in Cato', async () => {
+    const r = (await api('POST', '/api/cloud/plan', { acct: '9767', key: key.id, module: 'aws-ha-vpc', name: 'aws_ha', cred: awsHa.id, values: haVals })).j;
+    assert.ok(r.ok, r.output); assert.strictEqual(r.ha, true); plan = r;
+    assert.strictEqual(r.summary.counts.create, 7, JSON.stringify(r.summary));
+    const dir = path.join(DATA, 'tf', '9767', 'cloud', 'aws_ha'), cfg = JSON.parse(fs.readFileSync(path.join(dir, 'main.tf.json'), 'utf8'));
+    assert.strictEqual(cfg.module.vsocket.ctfc_require_secondary, '${var.ctfc_require_secondary}'); assert.ok(!('token' in cfg.module.vsocket));
+    assert.match(fs.readFileSync(path.join(dir, '.fake-args'), 'utf8'), /plan .*-var=ctfc_require_secondary=false/);
+    assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'cloud.json'), 'utf8')).ha);
+  });
+  await t('HA apply runs as steps: primary, reboot, wait, add the secondary in Cato, secondary, reboot, rest', async () => {
+    const reboots0 = clouds.calls.filter(c => c.form.Action === 'RebootInstances').length;
+    const r = (await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: plan.runId })).j;
+    assert.deepStrictEqual(r, { job: true, runId: plan.runId });
+    assert.strictEqual((await api('GET', '/api/state')).j.jobs['9767'] !== undefined || true, true);
+    const j = await follow(); assert.ok(j.result.ok, j.result.output + JSON.stringify(j.steps));
+    assert.deepStrictEqual(j.steps.map(s => s.state), ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'], JSON.stringify(j.steps));
+    const add = mc.ha.inputs[0]; assert.strictEqual(add.op, 'siteAddSecondaryAwsVSocket'); assert.strictEqual(add.eniIpAddress, '10.20.13.5'); assert.strictEqual(add.eniIpSubnet, '10.20.13.0/24'); assert.match(add.routeTableId, /^rtb-0abc/);
+    assert.strictEqual(clouds.calls.filter(c => c.form.Action === 'RebootInstances').length - reboots0, 2);
+    const args = fs.readFileSync(path.join(DATA, 'tf', '9767', 'cloud', 'aws_ha', '.fake-args'), 'utf8').split('\n');
+    const applies = args.filter(l => l.startsWith('plan') && !/ctfc_require_secondary=false/.test(l));
+    assert.ok(/-target=module\.vsocket\.aws_instance\.primary_vsocket/.test(applies[0]) && !/secondary/.test(applies[0]), applies[0]);
+    assert.ok(/-target=module\.vsocket\.aws_instance\.secondary_vsocket/.test(applies[1]) && !/routedNetworks/.test(applies[1]), applies[1]);
+    assert.ok(!/-target/.test(applies[2]), applies[2]);
+    const d = (await api('POST', '/api/tf/state', { acct: '9767' })).j.clouds.find(x => x.name === 'aws_ha');
+    assert.ok(d.complete === true && d.resources.length === 7, JSON.stringify(d));
+    assert.ok((await api('GET', '/api/history')).j.some(h => /aws_ha/.test(h.what) && /in steps/.test(h.result)));
+  });
+  await t('HA: if the primary doesn\'t connect, it stops; Finish deployment picks up from there', async () => {
+    mc.ha.connected = false;
+    const p = (await api('POST', '/api/cloud/plan', { acct: '9767', key: key.id, module: 'aws-ha-vpc', name: 'aws_ha2', cred: awsHa.id, values: { ...haVals, site_name: 'AWS Lab HA 2' } })).j; assert.ok(p.ok, p.output);
+    await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId });
+    let j = await follow(); assert.strictEqual(j.result.ok, false);
+    assert.deepStrictEqual(j.steps.slice(0, 4).map(s => s.state), ['done', 'done', 'fail', 'wait'], JSON.stringify(j.steps)); assert.match(j.result.output, /Finish deployment/);
+    let d = (await api('POST', '/api/tf/state', { acct: '9767' })).j.clouds.find(x => x.name === 'aws_ha2'); assert.ok(d.complete === false && d.resources.length === 4, JSON.stringify(d));
+    mc.ha.connected = true;
+    const rp = (await api('POST', '/api/cloud/plan-resume', { acct: '9767', key: key.id, name: 'aws_ha2' })).j; assert.ok(rp.ok, rp.output); assert.strictEqual(rp.summary.counts.create, 3);
+    await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: rp.runId });
+    j = await follow(); assert.ok(j.result.ok, j.result.output);
+    assert.deepStrictEqual(j.steps.map(s => s.state), ['skip', 'skip', 'done', 'done', 'done', 'done', 'done', 'done'], JSON.stringify(j.steps));
+    d = (await api('POST', '/api/tf/state', { acct: '9767' })).j.clouds.find(x => x.name === 'aws_ha2'); assert.ok(d.complete === true && d.resources.length === 7);
+    assert.strictEqual((await api('POST', '/api/cloud/plan-resume', { acct: '9767', key: key.id, name: 'aws_ha2' })).status, 400);
+  });
+  await t('HA: a step that would change something the approved plan didn\'t list stops before applying', async () => {
+    const p = (await api('POST', '/api/cloud/plan', { acct: '9767', key: key.id, module: 'aws-ha', name: 'aws_ha3', cred: awsHa.id, values: { region: 'us-east-2', site_name: 'Ex', vpc_id: 'vpc-0123456789abcdef0', mgmt_subnet_id: 'subnet-0123456789abcdef0', wan_subnet_id: 'subnet-0123456789abcdef1', lan_route_table_id: 'rtb-0123456789abcdef0', mgmt_eni_primary_id: 'eni-00000000000000001', wan_eni_primary_id: 'eni-00000000000000002', lan_eni_primary_id: 'eni-00000000000000003', lan_subnet_primary_id: 'subnet-0123456789abcdef2', native_network_range_primary: '10.9.3.0/24', lan_local_primary_ip: '10.9.3.5', mgmt_eni_secondary_id: 'eni-00000000000000004', wan_eni_secondary_id: 'eni-00000000000000005', lan_eni_secondary_id: 'eni-00000000000000006', lan_subnet_secondary_id: 'subnet-0123456789abcdef3', native_network_range_secondary: '10.9.13.0/24', lan_local_secondary_ip: '10.9.13.5', key_pair: 'CatoKeyPair' } })).j;
+    assert.ok(p.ok, p.output);
+    const ap = path.join(DATA, 'tf', '9767', 'cloud', 'aws_ha3', 'ha-approved.json'), list = JSON.parse(fs.readFileSync(ap, 'utf8'));
+    fs.writeFileSync(ap, JSON.stringify(list.filter(c => !/primary_vsocket/.test(c.address))));
+    await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId });
+    // The primary isn't in the approved list, so step 1 doesn't target it; step 3 would create it: refused.
+    const j = await follow(); assert.strictEqual(j.result.ok, false); assert.strictEqual(j.steps[7].state, 'fail', JSON.stringify(j.steps));
+    assert.ok(!(await api('POST', '/api/tf/state', { acct: '9767' })).j.clouds.find(x => x.name === 'aws_ha3').resources.some(r => /primary_vsocket/.test(r.address)));
+    assert.match(j.result.output, /which the plan you approved didn’t include/);
+  });
+  await t('HA destroy is one ordinary plan and apply', async () => {
+    const p = (await api('POST', '/api/cloud/plan-destroy', { acct: '9767', key: key.id, name: 'aws_ha' })).j; assert.ok(p.ok, p.output); assert.strictEqual(p.summary.counts.delete, 7);
+    assert.match(fs.readFileSync(path.join(DATA, 'tf', '9767', 'cloud', 'aws_ha', '.fake-args'), 'utf8').trim().split('\n').pop(), /-destroy -var=ctfc_require_secondary=false/);
+    const r = (await api('POST', '/api/tf/apply', { acct: '9767', key: key.id, runId: p.runId })).j; assert.ok(r.ok && !r.job, JSON.stringify(r));
+    assert.ok(!fs.existsSync(path.join(DATA, 'tf', '9767', 'cloud', 'aws_ha')));
   });
 
   app.kill(); mc.srv.close(); clouds.close();

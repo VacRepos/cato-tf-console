@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts and keys: cloud credentials · Cato TF Console mock</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0c0f15}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+</style>
+
+<style>.mock-bar{font:13px 'IBM Plex Sans',system-ui,sans-serif;background:#000;color:#939db1;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mock-bar b{color:#e7eaf0;margin-right:8px}.mock-bar a{color:#7dd3fc}.mock-bar a[aria-current]{color:#fff;font-weight:700;text-decoration:none}#mock-root{overflow-x:auto}</style>
+</head>
+<body>
+<div class="mock-bar"><b>MOCK, not the app</b><a href="index.html">All screens</a> · <a href="Main.html" aria-current=page>Accounts &amp; keys</a> · <a href="AddCredential.html">Add cloud credentials (AWS / Azure / GCP)</a> · <a href="Sites.html">Write › Sites</a> · <a href="Guide.html">Cloud setup guide (in the app)</a> · <a href="WriteHA.html">Write</a> · <a href="Saved.html">Saved configs</a> · <a href="SaveModal.html">Save config, and keeping it when you destroy</a></div>
+<template id="mock-template">
+<div style="width: 1100px; min-height: 980px; box-sizing: border-box; background: #0c0f15; color: #e7eaf0; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; gap: 18px; padding: 12px 20px; background: #15803d; color: #fff">
+    <div style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-size: 18px; letter-spacing: .06em">READ</b><span style="font-size: 12px">Nothing changes</span></div>
+    <div style="width: 1px; align-self: stretch; background: rgba(255,255,255,.3)"></div>
+    <div style="display: flex; flex-direction: column; gap: 2px"><b style="font-size: 16px">Lab</b><span style="display: flex; gap: 8px; align-items: center; font-size: 12px"><span style="padding: 1px 6px; border-radius: 4px; background: #c4b5fd; color: #2e1065; font-weight: 700">LAB</span><span style="font-family: 'IBM Plex Mono', monospace">Account 9767 · Global</span></span></div>
+  </header>
+  <div style="display: flex; flex: 1">
+    <nav aria-label="Main" style="width: 200px; flex: none; padding: 18px 10px; border-right: 1px solid #232b3a; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: #b8c0cf">
+      <span style="padding: 8px 12px">Run</span><span style="padding: 8px 12px">Templates</span><span style="padding: 8px 12px">States</span>
+      <span style="padding: 8px 12px; border-radius: 8px; background: #1a2030; color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 #22c55e">Accounts &amp; keys</span>
+      <span style="padding: 8px 12px">History</span><span style="padding: 8px 12px">Setup</span>
+    </nav>
+    <main style="flex: 1; min-width: 0; padding: 24px 28px; display: flex; flex-direction: column; gap: 22px">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">ACCOUNT</div>
+        <h1 style="margin: 0; font-size: 24px; line-height: 1.25">Lab <span style="font-weight: 400; color: #939db1; font-size: 16px">· 9767 · Global</span></h1>
+      </div>
+
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #232b3a; padding-bottom: 8px">
+          <h2 style="margin: 0; font-size: 16px">Cato API keys <span style="color: #939db1; font-weight: 400">(2)</span></h2>
+          <button type="button" style="padding: 7px 14px; border-radius: 8px; border: 1px solid #2f3a4d; background: #131821; color: #e7eaf0; font: inherit; font-weight: 600">+ Add key</button>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+          <div style="padding: 12px 14px; border-radius: 10px; border: 1px solid #232b3a; background: #131821; display: flex; flex-direction: column; gap: 4px"><span style="display: flex; gap: 8px; align-items: center"><span style="padding: 1px 7px; border-radius: 4px; background: #14532d; color: #bbf7d0; font-size: 11px; font-weight: 700">VIEW</span><b>Lab read</b><span style="font-family: 'IBM Plex Mono', monospace; color: #939db1">…445D</span></span><span style="font-size: 12.5px; color: #939db1">Never expires · tested Dec 11</span></div>
+          <div style="padding: 12px 14px; border-radius: 10px; border: 1px solid #232b3a; background: #131821; display: flex; flex-direction: column; gap: 4px"><span style="display: flex; gap: 8px; align-items: center"><span style="padding: 1px 7px; border-radius: 4px; background: #7f1d1d; color: #fecaca; font-size: 11px; font-weight: 700">EDIT</span><b>Lab write</b><span style="font-family: 'IBM Plex Mono', monospace; color: #939db1">…wxyz</span></span><span style="font-size: 12.5px; color: #939db1">Never expires · tested Dec 11</span></div>
+        </div>
+      </section>
+
+      <section style="display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 12px; border: 2px solid #7dd3fc; background: #101722; box-shadow: 0 0 0 4px rgba(125,211,252,.12)">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px">
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <h2 style="margin: 0; font-size: 16px">Cloud credentials <span style="color: #939db1; font-weight: 400">(2)</span> <span style="margin-left: 6px; padding: 1px 7px; border-radius: 4px; background: #0c4a6e; color: #bae6fd; font-size: 11px; font-weight: 700; vertical-align: 2px">NEW</span></h2>
+            <span style="font-size: 13px; color: #939db1">Used to deploy vSocket sites in your own cloud. Encrypted like your API keys and never shown again after you save them.</span>
+          </div>
+          <div style="display: flex; gap: 8px">
+            <a href="AddCredential.html" style="padding: 8px 14px; border-radius: 8px; border: 1px solid #7dd3fc; background: #0c4a6e; color: #e0f2fe; font-weight: 600; text-decoration: none">+ Add cloud credentials</a>
+            <a href="Guide.html" style="padding: 8px 12px; font-weight: 600">What do I need?</a>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 14px; border-radius: 10px; border: 1px solid #232b3a; background: #131821">
+            <span style="display: flex; align-items: center; justify-content: center; height: 40px; border-radius: 8px; background: #2a2116; color: #fdba74; font-weight: 700; font-size: 14px">AWS</span>
+            <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+              <span style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline"><b style="font-size: 15px">Lab AWS deployer</b><span style="font-family: 'IBM Plex Mono', monospace; color: #939db1">Access key AKIA…7Q2K</span></span>
+              <span style="font-size: 13px; color: #b8c0cf">AWS account <span style="font-family: 'IBM Plex Mono', monospace">1234 5678 9012</span> · user <span style="font-family: 'IBM Plex Mono', monospace">cato-deployer</span> · default region <span style="font-family: 'IBM Plex Mono', monospace">us-east-2</span></span>
+              <span style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: #939db1"><span style="display: inline-flex; gap: 5px; align-items: center"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="#7dd3fc" stroke-width="2"/></svg>Tested 2 h ago</span><span>Marketplace: subscribed to Cato vSocket</span><span>Used by 1 deployment</span></span>
+            </div>
+            <div style="display: flex; gap: 6px"><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #2f3a4d; background: #0f141c; color: #e7eaf0; font: inherit; font-size: 13px">Test</button><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #2f3a4d; background: #0f141c; color: #e7eaf0; font: inherit; font-size: 13px">Replace</button><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #2f3a4d; background: #0f141c; color: #e7eaf0; font: inherit; font-size: 13px">Delete</button></div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 14px; border-radius: 10px; border: 1px solid #232b3a; background: #131821">
+            <span style="display: flex; align-items: center; justify-content: center; height: 40px; border-radius: 8px; background: #172036; color: #93c5fd; font-weight: 700; font-size: 14px">Azure</span>
+            <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+              <span style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline"><b style="font-size: 15px">Lab Azure app</b><span style="font-family: 'IBM Plex Mono', monospace; color: #939db1">Client secret …a9Fz</span></span>
+              <span style="font-size: 13px; color: #b8c0cf">Subscription <span style="font-family: 'IBM Plex Mono', monospace">…4f21</span> · tenant <span style="font-family: 'IBM Plex Mono', monospace">…8c3d</span> · app <span style="font-family: 'IBM Plex Mono', monospace">cato-vsocket-deploy</span></span>
+              <span style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: #939db1"><span style="display: inline-flex; gap: 5px; align-items: center"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="#7dd3fc" stroke-width="2"/></svg>Tested yesterday</span><span style="color: #fbbf24">Secret expires Jun 30, 2027</span><span>Not used yet</span></span>
+            </div>
+            <div style="display: flex; gap: 6px"><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #2f3a4d; background: #0f141c; color: #e7eaf0; font: inherit; font-size: 13px">Test</button><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #2f3a4d; background: #0f141c; color: #e7eaf0; font: inherit; font-size: 13px">Replace</button><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #2f3a4d; background: #0f141c; color: #e7eaf0; font: inherit; font-size: 13px">Delete</button></div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px 14px; border-radius: 10px; border: 1px dashed #2f3a4d; color: #939db1">
+            <span style="display: flex; align-items: center; justify-content: center; height: 36px; border-radius: 8px; background: #161b24; font-weight: 700; font-size: 14px">GCP</span>
+            <span style="font-size: 13px">Google Cloud: none yet. Add a service account key to deploy GCP vSockets.</span>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; font-size: 12.5px; color: #b8c0cf">
+          <div style="padding: 10px 12px; border-radius: 8px; background: #0f141c; border: 1px solid #232b3a"><b style="color: #e7eaf0">One account, its own clouds.</b> Credentials belong to this Cato account only. Another account never sees them.</div>
+          <div style="padding: 10px 12px; border-radius: 8px; background: #0f141c; border: 1px solid #232b3a"><b style="color: #e7eaf0">Never written to files.</b> Handed to Terraform only while it plans or applies, as environment variables.</div>
+          <div style="padding: 10px 12px; border-radius: 8px; background: #0f141c; border: 1px solid #232b3a"><b style="color: #e7eaf0">Delete is blocked while used.</b> Destroy the deployments that use a credential first, or they can't be removed later.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</template>
+<div id="mock-root"></div>
+<script>// Small stand-in for the design canvas runtime, so a mock opens as a plain page.
+(function () {
+  window.DCLogic = class { constructor(p) { this.props = p || {}; this.state = {}; }
+    setState(s) { this.state = Object.assign({}, this.state, s); render(); } renderVals() { return {}; } };
+  const one = /^\{\{\s*([\w.]+)\s*\}\}$/, many = /\{\{\s*([\w.]+)\s*\}\}/g;
+  const get = (scope, path) => { if (path === 'true') return true; if (path === 'false') return false;
+    return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), scope); };
+  const text = (s, scope) => s.replace(many, (_, p) => { const v = get(scope, p); return v == null ? '' : String(v); });
+  function walk(node, scope, out) {
+    if (node.nodeType === 3) { out.appendChild(document.createTextNode(text(node.data, scope))); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (tag === 'sc-for') {
+      const m = one.exec(node.getAttribute('list') || ''); const list = m ? get(scope, m[1]) : [];
+      const as = node.getAttribute('as') || 'item';
+      (Array.isArray(list) ? list : []).forEach((it, i) => { const s = Object.assign({}, scope, { [as]: it, index: i });
+        node.childNodes.forEach((c) => walk(c, s, out)); });
+      return;
+    }
+    if (tag === 'sc-if') {
+      const m = one.exec(node.getAttribute('value') || ''); if (m && get(scope, m[1])) node.childNodes.forEach((c) => walk(c, scope, out));
+      return;
+    }
+    const el = node.namespaceURI === 'http://www.w3.org/2000/svg' ? document.createElementNS(node.namespaceURI, tag) : document.createElement(tag);
+    for (const a of node.attributes) {
+      if (a.name.startsWith('hint-')) continue;
+      const m = one.exec(a.value);
+      if (/^on/.test(a.name)) { if (m) { const f = get(scope, m[1]); if (typeof f === 'function') el.addEventListener(a.name.slice(2), f); } continue; }
+      if (m) { const v = get(scope, m[1]); if (v === false || v == null) continue; el.setAttribute(a.name, v === true ? '' : String(v)); }
+      else el.setAttribute(a.name, text(a.value, scope));
+    }
+    const kids = tag === 'template' ? node.content : node;
+    kids.childNodes.forEach((c) => walk(c, scope, el));
+    out.appendChild(el);
+  }
+  let comp, root, tpl;
+  function render() { const f = document.createDocumentFragment(); const scope = comp.renderVals();
+    tpl.content.childNodes.forEach((c) => walk(c, scope, f)); root.replaceChildren(f); }
+  window.addEventListener('DOMContentLoaded', () => {
+    tpl = document.getElementById('mock-template'); root = document.getElementById('mock-root');
+    comp = new window.Component({}); render(); });
+})();
+</script>
+<script>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+
+window.Component = Component;</script>
+</body>
+</html>

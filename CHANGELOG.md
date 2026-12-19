@@ -2,6 +2,14 @@
 
 The console shows the notes for every version newer than yours before you update.
 
+## 0.5.3 — 2026-12-18
+- **HA vSocket sites.** Cloud vSocket sites has a new section, High availability · two vSockets, with Cato's HA modules: AWS (new VPC or your VPC) and Azure (new VNet or your VNet). One Cato site gets a primary and a secondary vSocket; if the primary fails, the secondary takes over.
+- Cato's HA modules ran shell commands in the middle of the deployment (reboots with the AWS CLI, a curl call to the Cato API that adds the secondary with your API key on the command line, and sleeps of up to 8 minutes). The console does all of that itself and applies in steps: the primary, then it waits until Cato shows the primary connected, adds the secondary in Cato, creates the secondary, waits until it's connected, then adds routed ranges and the license. It shows each step while it runs (20–30 minutes). Every step is checked against the plan you approved: anything that plan didn't list stops the run.
+- If an HA deployment stops part way (or the console is closed), States marks it **Not finished** with a **Finish deployment** button that plans what's left and picks up where it stopped.
+- The HA forms check that the two vSockets don't share a subnet or an address, and that the floating IP (Azure) is its own address.
+- Before you plan (HA): availability zones in the region, free Elastic IPs (HA needs 4), and the extra IAM rights (AWS) or role-assignment rights (Azure) it needs. The AWS credential test now also lists the region's availability zones.
+- Guide: the module reference covers the four HA modules, and the cloud guide lists what HA needs in each cloud.
+
 ## 0.5.2 — 2026-12-14
 - **Guide** in the left menu: the whole install and deployment guide inside the console (getting started, install on Windows and Mac, accounts and keys, Read and Write, cloud setup, cloud credentials, deploying a vSocket site, updates and your data, troubleshooting), with a **Download as PDF** button. It also has a **vSocket module reference**: for each of the six modules, what it's for, how it works step by step, what it creates in Cato and in the cloud, what it asks for, and what to know.
 - “What do I need?” and Setup's cloud guide button open the Guide at Cloud setup.

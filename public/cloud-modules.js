@@ -50,6 +50,10 @@
   const routes = (azure) => F('routed_networks', 'Routed networks behind the vSocket', { type: 'routes', group: 'Routed networks', azure: !!azure,
     hint: 'Networks reached through a router on the vSocket’s LAN. The gateway is the LAN subnet’s first address unless you set one.' });
 
+  const AZ_PHASE2 = ['azurerm_linux_virtual_machine.vsocket_secondary', 'time_sleep.sleep_5_seconds_secondary', 'azurerm_virtual_machine_extension.vsocket-custom-script-secondary',
+    'azurerm_virtual_machine_run_command.run_command_ha_primary', 'azurerm_virtual_machine_run_command.run_command_ha_secondary', 'azurerm_role_assignment.secondary_nic_ha_role',
+    'azurerm_role_assignment.lan-subnet-role', 'azurerm_role_assignment.primary_nic_ha_role', 'time_sleep.delay', 'azurerm_virtual_machine_run_command.reboot_vsocket_primary',
+    'time_sleep.wait_for_primary_reboot', 'azapi_resource.verify_primary_reboot', 'azurerm_virtual_machine_run_command.reboot_vsocket_secondary', 'time_sleep.wait_for_secondary_reboot', 'azapi_resource.verify_secondary_reboot'];
   const MODULES = {
     'aws-vpc': { cloud: 'aws', title: 'AWS vSocket, new VPC', short: 'vSocket + new VPC', dirs: ['vsocket-aws-vpc', 'vsocket-aws'], root: 'vsocket-aws-vpc',
       blurb: 'Creates a VPC with management, WAN and LAN subnets, an internet gateway, route tables, security groups, network interfaces and Elastic IPs, then the vSocket VM, and registers it as a socket site in Cato.',
@@ -139,9 +143,105 @@
         F('management_source_ranges', 'Allowed management ranges', { type: 'lines', check: 'cidr', group: 'Network', ph: 'e.g. 203.0.113.10/32', hint: 'Who may reach the management address over SSH/HTTPS.' }),
         F('allowed_ports', 'Allowed management ports', { type: 'lines', group: 'Network', def: '22\n443', check: 'port' }),
         F('machine_type', 'Machine type', { def: 'n2-standard-4', group: 'vSocket VM' }),
-        F('boot_disk_size', 'Boot disk size', { type: 'number', def: '10', unit: 'GB', group: 'vSocket VM' })] }
+        F('boot_disk_size', 'Boot disk size', { type: 'number', def: '10', unit: 'GB', group: 'vSocket VM' })] },
+    // ---- High availability: two vSockets in one site. Cato's HA modules ran shell steps between
+    // resources; the console runs those itself and applies in three steps (server/tf.js, applyCloudHa).
+    // ha.phase2: what needs the secondary vSocket in Cato first; ha.phase3: what waits until it's up.
+    'aws-ha-vpc': { cloud: 'aws', title: 'AWS HA vSockets, new VPC', short: 'HA vSockets + new VPC', dirs: ['vsocket-aws-ha-vpc'], root: 'vsocket-aws-ha-vpc', eips: 4, zones: 2,
+      ha: { kind: 'aws', phase2: ['aws_instance.secondary_vsocket', 'aws_network_interface_attachment.wan-secondary-int', 'aws_network_interface_attachment.lan-secondary-int'], phase3: ['cato_network_range.routedNetworks', 'cato_license.license'] },
+      blurb: 'Two vSockets in one Cato site, in two availability zones. Creates a VPC with management, WAN and LAN subnets in each zone, an internet gateway, route tables, security groups, network interfaces, 4 Elastic IPs and an IAM role for failover. The primary comes up first; then the console adds the secondary in Cato and creates it. If the primary fails, the secondary takes over and moves the LAN route to itself.',
+      creates: { cato: 'one socket site with 2 vSockets (primary + secondary), routed ranges, license (if set)', cloud: 'VPC, 6 subnets in 2 zones, internet gateway, route tables, 2 security groups, 6 network interfaces, 4 Elastic IPs, IAM role, policy and instance profile, 2 EC2 instances' },
+      fixed: { vpc_id: null, internet_gateway_id: null, lan_ingress_cidr_blocks: [] },
+      distinct: [['subnet_range_mgmt_primary', 'subnet_range_wan_primary', 'subnet_range_lan_primary', 'subnet_range_mgmt_secondary', 'subnet_range_wan_secondary', 'subnet_range_lan_secondary']],
+      fields: [region('aws'), ...site(true),
+        cidr('vpc_range', 'VPC range', { ph: 'e.g. 10.20.0.0/16', hint: 'A range that doesn’t overlap your other networks or sites.' }),
+        cidr('subnet_range_mgmt_primary', 'Management subnet', { within: 'vpc_range', group: 'Primary vSocket (zone 1)', ph: 'e.g. 10.20.1.0/24' }),
+        ip('mgmt_eni_primary_ip', 'Management IP', { within: 'subnet_range_mgmt_primary', aws: true, group: 'Primary vSocket (zone 1)', ph: 'e.g. 10.20.1.5' }),
+        cidr('subnet_range_wan_primary', 'WAN subnet', { within: 'vpc_range', group: 'Primary vSocket (zone 1)', ph: 'e.g. 10.20.2.0/24' }),
+        ip('wan_eni_primary_ip', 'WAN IP', { within: 'subnet_range_wan_primary', aws: true, group: 'Primary vSocket (zone 1)', ph: 'e.g. 10.20.2.5' }),
+        cidr('subnet_range_lan_primary', 'LAN subnet', { within: 'vpc_range', group: 'Primary vSocket (zone 1)', ph: 'e.g. 10.20.3.0/24', hint: 'Also the site’s native range in Cato.' }),
+        ip('lan_eni_primary_ip', 'LAN IP', { within: 'subnet_range_lan_primary', aws: true, group: 'Primary vSocket (zone 1)', ph: 'e.g. 10.20.3.5', hint: AWS_RESERVED }),
+        cidr('subnet_range_mgmt_secondary', 'Management subnet', { within: 'vpc_range', group: 'Secondary vSocket (zone 2)', ph: 'e.g. 10.20.11.0/24' }),
+        ip('mgmt_eni_secondary_ip', 'Management IP', { within: 'subnet_range_mgmt_secondary', aws: true, group: 'Secondary vSocket (zone 2)', ph: 'e.g. 10.20.11.5' }),
+        cidr('subnet_range_wan_secondary', 'WAN subnet', { within: 'vpc_range', group: 'Secondary vSocket (zone 2)', ph: 'e.g. 10.20.12.0/24' }),
+        ip('wan_eni_secondary_ip', 'WAN IP', { within: 'subnet_range_wan_secondary', aws: true, group: 'Secondary vSocket (zone 2)', ph: 'e.g. 10.20.12.5' }),
+        cidr('subnet_range_lan_secondary', 'LAN subnet', { within: 'vpc_range', group: 'Secondary vSocket (zone 2)', ph: 'e.g. 10.20.13.0/24' }),
+        ip('lan_eni_secondary_ip', 'LAN IP', { within: 'subnet_range_lan_secondary', aws: true, group: 'Secondary vSocket (zone 2)', ph: 'e.g. 10.20.13.5', hint: AWS_RESERVED }),
+        F('instance_type', 'Instance type', { type: 'choice', opts: AWS_TYPES, def: 'c5.xlarge', group: 'vSocket VMs' }),
+        F('key_pair', 'Key pair', { req: true, group: 'vSocket VMs', listFrom: 'keyPairs', hint: 'An EC2 key pair that already exists in the region. Both VMs use it.' }),
+        F('ebs_disk_size', 'Disk size', { type: 'number', def: '32', unit: 'GB', group: 'vSocket VMs' }),
+        routes(false)] },
+    'aws-ha': { cloud: 'aws', title: 'AWS HA vSockets, existing VPC', short: 'HA vSockets in your VPC', dirs: ['vsocket-aws-ha'], root: 'vsocket-aws-ha', zones: 2,
+      ha: { kind: 'aws', phase2: ['aws_instance.secondary_vsocket', 'aws_network_interface_attachment.wan-secondary-int', 'aws_network_interface_attachment.lan-secondary-int'], phase3: ['cato_network_range.routedNetworks', 'cato_license.license'] },
+      distinct: [['mgmt_eni_primary_id', 'wan_eni_primary_id', 'lan_eni_primary_id', 'mgmt_eni_secondary_id', 'wan_eni_secondary_id', 'lan_eni_secondary_id'], ['lan_local_primary_ip', 'lan_local_secondary_ip']],
+      blurb: 'Two vSockets in one Cato site, on six network interfaces you already made in your VPC (management, WAN and LAN for each, in two availability zones). Creates an IAM role for failover and the two EC2 instances. The primary comes up first; then the console adds the secondary in Cato and creates it.',
+      creates: { cato: 'one socket site with 2 vSockets (primary + secondary), routed ranges, license (if set)', cloud: 'IAM role, policy and instance profile, 2 EC2 instances attached to your 6 network interfaces' },
+      fields: [region('aws'), ...site(true),
+        F('vpc_id', 'VPC ID', { req: true, group: 'Network', ph: 'vpc-…', check: 'awsId:vpc' }),
+        F('mgmt_subnet_id', 'Management subnet ID', { req: true, group: 'Network', ph: 'subnet-…', check: 'awsId:subnet' }),
+        F('wan_subnet_id', 'WAN subnet ID', { req: true, group: 'Network', ph: 'subnet-…', check: 'awsId:subnet' }),
+        F('lan_route_table_id', 'LAN route table ID', { req: true, group: 'Network', ph: 'rtb-…', check: 'awsId:rtb', hint: 'The route table of your LAN subnets. On failover the secondary moves the default route here to itself.' }),
+        F('mgmt_eni_primary_id', 'Management network interface', { req: true, group: 'Primary vSocket (zone 1)', ph: 'eni-…', check: 'awsId:eni' }),
+        F('wan_eni_primary_id', 'WAN network interface', { req: true, group: 'Primary vSocket (zone 1)', ph: 'eni-…', check: 'awsId:eni' }),
+        F('lan_eni_primary_id', 'LAN network interface', { req: true, group: 'Primary vSocket (zone 1)', ph: 'eni-…', check: 'awsId:eni' }),
+        F('lan_subnet_primary_id', 'LAN subnet ID', { req: true, group: 'Primary vSocket (zone 1)', ph: 'subnet-…', check: 'awsId:subnet' }),
+        cidr('native_network_range_primary', 'LAN subnet range', { group: 'Primary vSocket (zone 1)', hint: 'Also the site’s native range in Cato.' }),
+        ip('lan_local_primary_ip', 'LAN IP', { within: 'native_network_range_primary', aws: true, group: 'Primary vSocket (zone 1)', hint: 'The LAN interface’s address. ' + AWS_RESERVED }),
+        F('mgmt_eni_secondary_id', 'Management network interface', { req: true, group: 'Secondary vSocket (zone 2)', ph: 'eni-…', check: 'awsId:eni' }),
+        F('wan_eni_secondary_id', 'WAN network interface', { req: true, group: 'Secondary vSocket (zone 2)', ph: 'eni-…', check: 'awsId:eni' }),
+        F('lan_eni_secondary_id', 'LAN network interface', { req: true, group: 'Secondary vSocket (zone 2)', ph: 'eni-…', check: 'awsId:eni' }),
+        F('lan_subnet_secondary_id', 'LAN subnet ID', { req: true, group: 'Secondary vSocket (zone 2)', ph: 'subnet-…', check: 'awsId:subnet' }),
+        cidr('native_network_range_secondary', 'LAN subnet range', { group: 'Secondary vSocket (zone 2)' }),
+        ip('lan_local_secondary_ip', 'LAN IP', { within: 'native_network_range_secondary', aws: true, group: 'Secondary vSocket (zone 2)', hint: 'The LAN interface’s address. ' + AWS_RESERVED }),
+        F('instance_type', 'Instance type', { type: 'choice', opts: AWS_TYPES, def: 'c5.xlarge', group: 'vSocket VMs' }),
+        F('key_pair', 'Key pair', { req: true, group: 'vSocket VMs', listFrom: 'keyPairs', hint: 'An EC2 key pair that already exists in the region. Both VMs use it.' }),
+        F('ebs_disk_size', 'Disk size', { type: 'number', def: '32', unit: 'GB', group: 'vSocket VMs' }),
+        routes(false)] },
+    'azure-ha-vnet': { cloud: 'azure', title: 'Azure HA vSockets, new VNet', short: 'HA vSockets + new VNet', dirs: ['vsocket-azure-ha-vnet', 'vsocket-azure-ha'], root: 'vsocket-azure-ha-vnet', parallelism: 1,
+      ha: { kind: 'azure', phase2: AZ_PHASE2, phase3: ['cato_network_range.routedAzure', 'cato_license.license'] },
+      blurb: 'Two vSockets in one Cato site. Creates a resource group (or uses yours), a VNet with management, WAN and LAN subnets, an availability set, public IPs, six network interfaces, security groups and route tables, a managed identity for failover, then both VMs. The LAN route points at a floating IP that the active vSocket holds.',
+      creates: { cato: 'one socket site with 2 vSockets (primary + secondary), routed ranges, license (if set)', cloud: 'resource group (unless you name one), VNet, 3 subnets, availability set, 4 public IPs, 6 network interfaces, 3 security groups, route tables, managed identity and role assignments, 2 VMs' },
+      regionKey: 'location', copy: { native_network_range: 'subnet_range_lan' }, credInputs: { azure_subscription_id: 'subscriptionId' },
+      fixed: { vnet_name: null },
+      distinct: [['subnet_range_mgmt', 'subnet_range_wan', 'subnet_range_lan'], ['lan_ip_primary', 'lan_ip_secondary', 'floating_ip']],
+      fields: [F('location', 'Region', { req: true, type: 'choice', opts: regionOpts('azure'), fromCred: 'region', group: 'Cloud', hint: 'The site’s Cato location (nearest PoP) is taken from the region.' }),
+        F('resource_group_name', 'Resource group', { group: 'Cloud', hint: 'Leave empty to create a new one named after the site. An existing one must be in the same region.' }),
+        ...site(true),
+        cidr('vnet_network_range', 'VNet range', { ph: 'e.g. 10.4.0.0/16', hint: 'A range that doesn’t overlap your other networks or sites.' }),
+        cidr('subnet_range_mgmt', 'Management subnet', { within: 'vnet_network_range' }), cidr('subnet_range_wan', 'WAN subnet', { within: 'vnet_network_range' }),
+        cidr('subnet_range_lan', 'LAN subnet', { within: 'vnet_network_range', hint: 'Shared by both vSockets. Also the site’s native range in Cato.' }),
+        ip('lan_ip_primary', 'Primary LAN IP', { within: 'subnet_range_lan', hint: 'Azure keeps the first 4 addresses of every subnet.' }),
+        ip('lan_ip_secondary', 'Secondary LAN IP', { within: 'subnet_range_lan' }),
+        ip('floating_ip', 'Floating IP', { within: 'subnet_range_lan', hint: 'A free address in the LAN subnet. The active vSocket holds it, and the LAN route table sends traffic to it.' }),
+        F('dns_servers', 'DNS servers for the VNet', { type: 'lines', check: 'ip', group: 'Network', def: '10.254.254.1\n168.63.129.16\n1.1.1.1\n8.8.8.8', hint: 'Cato’s DNS (10.254.254.1) first, then Azure’s.' }),
+        F('vm_size', 'VM size', { def: 'Standard_D8ls_v5', group: 'vSocket VMs', hint: 'Cato’s default. Both VMs use it.' }),
+        F('enable_static_range_translation', 'Static range translation', { type: 'bool', def: 'false', group: 'Routed networks', hint: 'Only if it is turned on for the account (needed for translated subnets).' }),
+        routes(true)] },
+    'azure-ha': { cloud: 'azure', title: 'Azure HA vSockets, existing VNet', short: 'HA vSockets in your VNet', dirs: ['vsocket-azure-ha'], root: 'vsocket-azure-ha', parallelism: 1,
+      ha: { kind: 'azure', phase2: AZ_PHASE2, phase3: ['cato_network_range.routedAzure', 'cato_license.license'], phase1Extra: ['data.azurerm_network_interface.lan_secondary'] },
+      blurb: 'Two vSockets in one Cato site, on six network interfaces you already made (management, WAN and LAN for each) in your VNet. Creates a managed identity for failover with its role assignments, then both VMs. The LAN route should point at the floating IP, which the active vSocket holds.',
+      creates: { cato: 'one socket site with 2 vSockets (primary + secondary), routed ranges, license (if set)', cloud: 'managed identity and role assignments, 2 VMs and their disks, on your 6 network interfaces' },
+      regionKey: 'location', copy: { native_network_range: 'subnet_range_lan' }, credInputs: { azure_subscription_id: 'subscriptionId' },
+      distinct: [['mgmt_nic_name_primary', 'wan_nic_name_primary', 'lan_nic_name_primary', 'mgmt_nic_name_secondary', 'wan_nic_name_secondary', 'lan_nic_name_secondary']],
+      fields: [F('location', 'Region', { req: true, type: 'choice', opts: regionOpts('azure'), fromCred: 'region', group: 'Cloud', hint: 'The region of your resource group and network interfaces.' }),
+        F('resource_group_name', 'Resource group', { req: true, group: 'Cloud' }),
+        ...site(true),
+        F('vnet_name', 'VNet', { req: true, group: 'Network', hint: 'Its name in Azure.' }),
+        F('lan_subnet_name', 'LAN subnet', { req: true, group: 'Network', hint: 'Its name in Azure. Both LAN network interfaces are in it.' }),
+        cidr('subnet_range_lan', 'LAN subnet range', { hint: 'Also the site’s native range in Cato.' }),
+        ip('floating_ip', 'Floating IP', { within: 'subnet_range_lan', hint: 'A free address in the LAN subnet. Point your LAN route table’s default route at it.' }),
+        F('mgmt_nic_name_primary', 'Management network interface', { req: true, group: 'Primary vSocket', hint: 'Names as in Azure.' }),
+        F('wan_nic_name_primary', 'WAN network interface', { req: true, group: 'Primary vSocket' }),
+        F('lan_nic_name_primary', 'LAN network interface', { req: true, group: 'Primary vSocket' }),
+        F('mgmt_nic_name_secondary', 'Management network interface', { req: true, group: 'Secondary vSocket' }),
+        F('wan_nic_name_secondary', 'WAN network interface', { req: true, group: 'Secondary vSocket' }),
+        F('lan_nic_name_secondary', 'LAN network interface', { req: true, group: 'Secondary vSocket' }),
+        F('vm_size', 'VM size', { def: 'Standard_D8ls_v5', group: 'vSocket VMs', hint: 'Cato’s default. Both VMs use it.' }),
+        F('enable_static_range_translation', 'Static range translation', { type: 'bool', def: 'false', group: 'Routed networks', hint: 'Only if it is turned on for the account (needed for translated subnets).' }),
+        routes(true)] }
   };
   const ORDER = ['aws-vpc', 'aws', 'azure-vnet', 'azure', 'gcp-vpc', 'gcp'];
+  const HA_ORDER = ['aws-ha-vpc', 'aws-ha', 'azure-ha-vnet', 'azure-ha'];
 
   // ---- checks ----
   const ip4 = s => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(s || '').trim()); return m && m.slice(1).every(x => +x < 256) ? ((+m[1] << 24) >>> 0) + (+m[2] << 16) + (+m[3] << 8) + +m[4] : null; };
@@ -202,17 +302,30 @@
         else if (f.aws) { const c = cidr4(outer), a = ip4(inputs[f.k]); if (c && a - c.net < 4) errs[f.k] = 'AWS keeps the first 4 addresses of the subnet. Use a later one.'; }
       } else if (cidrIn(inputs[f.k], outer) === false) errs[f.k] = `Not inside the ${label.toLowerCase()} (${outer}).`;
     }
+    // Addresses and subnets that must differ (two vSockets, a floating IP).
+    const lc = t => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
+    const lbl = k => { const f = mod.fields.find(x => x.k === k); if (!f) return k; const g = /^(Primary|Secondary) vSocket/.exec(f.group || ''); return g ? `${g[1].toLowerCase()} vSocket’s ${f.label}` : lc(f.label); };
+    for (const group of mod.distinct || []) {
+      const seen = [];
+      for (const k of group) {
+        const v = inputs[k]; if (v === undefined || errs[k]) continue;
+        const clash = seen.find(o => /\//.test(v) ? (cidrIn(v, inputs[o]) || cidrIn(inputs[o], v)) : inputs[o] === v);
+        if (clash) errs[k] = /\//.test(v) ? `Overlaps the ${lbl(clash)} (${inputs[clash]}).` : `Same as the ${lbl(clash)}. Each needs its own address.`;
+        else seen.push(k);
+      }
+    }
     const z = mod.fields.find(f => f.zoneOf);
     if (z && inputs[z.k] && inputs[z.zoneOf] && !String(inputs[z.k]).startsWith(inputs[z.zoneOf] + '-')) errs[z.k] = `The zone must be in ${inputs[z.zoneOf]} (for example ${inputs[z.zoneOf]}-a).`;
     const name = ctx && ctx.name ? String(ctx.name) : '';
     if (mod.derived && name) Object.assign(inputs, mod.derived(name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^[^a-z]+/, 'c').slice(0, 40).replace(/-+$/, '')));
     Object.assign(inputs, JSON.parse(JSON.stringify(mod.fixed || {})));
+    for (const [k, from] of Object.entries(mod.copy || {})) if (inputs[from] !== undefined) inputs[k] = inputs[from];
     for (const [k, from] of Object.entries(mod.credInputs || {})) { if (ctx && ctx.cred && ctx.cred[from]) inputs[k] = ctx.cred[from]; else errs._cred = 'Pick credentials for this cloud first.'; }
     if (inputs.site_description === undefined && mod.fields.some(f => f.k === 'site_description')) inputs.site_description = '';
     return { inputs, errs };
   }
   const regionOf = (modId, values) => { const m = MODULES[modId]; return m ? String(values[m.regionKey || 'region'] || '') : ''; };
 
-  const api = { REGIONS, CLOUDS, MODULES, ORDER, buildInputs, regionOf, checkOne, inCidr, cidr4, ip4, NAME_RE };
+  const api = { REGIONS, CLOUDS, MODULES, ORDER, HA_ORDER, buildInputs, regionOf, checkOne, inCidr, cidr4, ip4, NAME_RE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.CloudModules = api;
 })(typeof window !== 'undefined' ? window : this);

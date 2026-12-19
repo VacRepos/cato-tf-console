@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Save config and keep it on destroy · Cato TF Console mock</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#06080c}
+input,textarea{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:8px;border:1px solid #2f3a4d;background:#0c0f15;color:#e7eaf0;font:13.5px 'IBM Plex Sans',sans-serif}
+label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600}
+</style>
+
+<style>.mock-bar{font:13px 'IBM Plex Sans',system-ui,sans-serif;background:#000;color:#939db1;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mock-bar b{color:#e7eaf0;margin-right:8px}.mock-bar a{color:#7dd3fc}.mock-bar a[aria-current]{color:#fff;font-weight:700;text-decoration:none}#mock-root{overflow-x:auto}</style>
+</head>
+<body>
+<div class="mock-bar"><b>MOCK, not the app</b><a href="index.html">All screens</a> · <a href="Main.html">Accounts &amp; keys</a> · <a href="AddCredential.html">Add cloud credentials (AWS / Azure / GCP)</a> · <a href="Sites.html">Write › Sites</a> · <a href="Guide.html">Cloud setup guide (in the app)</a> · <a href="WriteHA.html">Write</a> · <a href="Saved.html">Saved configs</a> · <a href="SaveModal.html" aria-current=page>Save config, and keeping it when you destroy</a></div>
+<template id="mock-template">
+<div style="width: 900px; min-height: 1180px; box-sizing: border-box; padding: 28px; background: #06080c; color: #e7eaf0; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 28px">
+  <div role="dialog" aria-label="Save config" style="border-radius: 14px; border: 1px solid #2f3a4d; background: #131821; padding: 22px; display: flex; flex-direction: column; gap: 14px">
+    <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">FROM THE FORM · AWS HA VSOCKETS + NEW VPC</div><h1 style="margin: 0; font-size: 20px">Save config</h1></div>
+    <label>Name<input value="AWS Lab HA"></label>
+    <label>Notes <span style="font-weight: 400; color: #939db1">(optional)</span><textarea rows="2">Ohio lab, HA pair for failover testing</textarea></label>
+    <div style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 600">Saved for</span>
+      <label style="flex-direction: row; align-items: flex-start; gap: 9px; font-weight: 400"><input type="radio" name="scope" checked style="width: auto; margin-top: 4px"><span><b>This account only (Lab)</b><br><span style="color: #939db1; font-size: 12.5px">Shows in Saved only while Lab is selected.</span></span></label>
+      <label style="flex-direction: row; align-items: flex-start; gap: 9px; font-weight: 400"><input type="radio" name="scope" style="width: auto; margin-top: 4px"><span><b>Any account</b><br><span style="color: #939db1; font-size: 12.5px">Values that belong to Lab (site IDs, interface IDs, credentials) are cleared and marked when you open it in another account.</span></span></label>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; padding: 12px; border-radius: 10px; border: 1px solid #232b3a; background: #0f141c; font-size: 13px">
+      <b style="grid-column: span 2">What’s saved</b>
+      <span><span style="color: #7dd3fc; font-weight: 700">✓</span> Every value in the form</span>
+      <span><span style="color: #7dd3fc; font-weight: 700">✓</span> The deployment name</span>
+      <span><span style="color: #7dd3fc; font-weight: 700">✓</span> Which credentials, by name</span>
+      <span><span style="color: #f87171; font-weight: 700">✕</span> No secrets: no keys or passwords</span>
+    </div>
+    <label style="flex-direction: row; align-items: flex-start; gap: 9px; font-weight: 400"><input type="checkbox" checked style="width: auto; margin-top: 4px"><span><b>Keep it up to date when I apply</b><br><span style="color: #939db1; font-size: 12.5px">After a successful apply, the saved values become what was deployed.</span></span></label>
+    <div style="display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid #232b3a; padding-top: 14px"><a href="WriteHA.html" style="padding: 9px 16px; border-radius: 8px; border: 1px solid #2f3a4d; color: #e7eaf0; text-decoration: none; font-weight: 600">Cancel</a><a href="Saved.html" style="padding: 9px 18px; border-radius: 8px; border: 1px solid #7dd3fc; background: #0c4a6e; color: #e0f2fe; text-decoration: none; font-weight: 700">Save config</a></div>
+  </div>
+
+  <div role="dialog" aria-label="Approve destroy" style="border-radius: 14px; border: 1px solid #2f3a4d; background: #131821; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">STATES · DESTROY ALL</div><h1 style="margin: 0; font-size: 20px">Destroy aws_lab_ohio?</h1></div>
+    <p style="margin: 0">Terraform will destroy <b>19 resources</b>: the vSocket VM, the VPC it built and the Cato site “AWS Lab Ohio”. This also deletes them in your AWS account.</p>
+    <label style="flex-direction: row; align-items: flex-start; gap: 9px; font-weight: 400; padding: 12px; border-radius: 10px; border: 1px solid #0c4a6e; background: #0b1724"><input type="checkbox" checked style="width: auto; margin-top: 4px"><span><b>Keep its config in Saved so I can deploy it again</b><br><span style="color: #b8c0cf; font-size: 12.5px">The values it was deployed with stay under Write › Saved as “AWS Lab Ohio”, marked Destroyed, with Deploy again. Untick to forget them too.</span></span></label>
+    <div style="display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid #232b3a; padding-top: 14px"><span style="padding: 9px 16px; border-radius: 8px; border: 1px solid #2f3a4d; font-weight: 600">Cancel</span><span style="padding: 9px 18px; border-radius: 8px; border: 1px solid #f05252; background: #f05252; color: #fff; font-weight: 700">Destroy 19 resources</span></div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 10px; border: 1px dashed #2f3a4d; color: #b8c0cf; font-size: 13px">
+    <b style="color: #e7eaf0">Where saved configs come from</b>
+    <span>• <b>Save config…</b> on any Write form: single resources, cloud vSocket sites and template runs.</span>
+    <span>• <b>Automatically</b> when you destroy something you deployed, unless you untick the box above.</span>
+    <span>• <b>Saved from a CSV row</b> on a template run: one config per row you pick.</span>
+  </div>
+</div>
+</template>
+<div id="mock-root"></div>
+<script>// Small stand-in for the design canvas runtime, so a mock opens as a plain page.
+(function () {
+  window.DCLogic = class { constructor(p) { this.props = p || {}; this.state = {}; }
+    setState(s) { this.state = Object.assign({}, this.state, s); render(); } renderVals() { return {}; } };
+  const one = /^\{\{\s*([\w.]+)\s*\}\}$/, many = /\{\{\s*([\w.]+)\s*\}\}/g;
+  const get = (scope, path) => { if (path === 'true') return true; if (path === 'false') return false;
+    return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), scope); };
+  const text = (s, scope) => s.replace(many, (_, p) => { const v = get(scope, p); return v == null ? '' : String(v); });
+  function walk(node, scope, out) {
+    if (node.nodeType === 3) { out.appendChild(document.createTextNode(text(node.data, scope))); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (tag === 'sc-for') {
+      const m = one.exec(node.getAttribute('list') || ''); const list = m ? get(scope, m[1]) : [];
+      const as = node.getAttribute('as') || 'item';
+      (Array.isArray(list) ? list : []).forEach((it, i) => { const s = Object.assign({}, scope, { [as]: it, index: i });
+        node.childNodes.forEach((c) => walk(c, s, out)); });
+      return;
+    }
+    if (tag === 'sc-if') {
+      const m = one.exec(node.getAttribute('value') || ''); if (m && get(scope, m[1])) node.childNodes.forEach((c) => walk(c, scope, out));
+      return;
+    }
+    const el = node.namespaceURI === 'http://www.w3.org/2000/svg' ? document.createElementNS(node.namespaceURI, tag) : document.createElement(tag);
+    for (const a of node.attributes) {
+      if (a.name.startsWith('hint-')) continue;
+      const m = one.exec(a.value);
+      if (/^on/.test(a.name)) { if (m) { const f = get(scope, m[1]); if (typeof f === 'function') el.addEventListener(a.name.slice(2), f); } continue; }
+      if (m) { const v = get(scope, m[1]); if (v === false || v == null) continue; el.setAttribute(a.name, v === true ? '' : String(v)); }
+      else el.setAttribute(a.name, text(a.value, scope));
+    }
+    const kids = tag === 'template' ? node.content : node;
+    kids.childNodes.forEach((c) => walk(c, scope, el));
+    out.appendChild(el);
+  }
+  let comp, root, tpl;
+  function render() { const f = document.createDocumentFragment(); const scope = comp.renderVals();
+    tpl.content.childNodes.forEach((c) => walk(c, scope, f)); root.replaceChildren(f); }
+  window.addEventListener('DOMContentLoaded', () => {
+    tpl = document.getElementById('mock-template'); root = document.getElementById('mock-root');
+    comp = new window.Component({}); render(); });
+})();
+</script>
+<script>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+
+window.Component = Component;</script>
+</body>
+</html>

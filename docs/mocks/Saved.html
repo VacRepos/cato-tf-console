@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Write: saved configs · Cato TF Console mock</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0c0f15}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+</style>
+
+<style>.mock-bar{font:13px 'IBM Plex Sans',system-ui,sans-serif;background:#000;color:#939db1;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mock-bar b{color:#e7eaf0;margin-right:8px}.mock-bar a{color:#7dd3fc}.mock-bar a[aria-current]{color:#fff;font-weight:700;text-decoration:none}#mock-root{overflow-x:auto}</style>
+</head>
+<body>
+<div class="mock-bar"><b>MOCK, not the app</b><a href="index.html">All screens</a> · <a href="Main.html">Accounts &amp; keys</a> · <a href="AddCredential.html">Add cloud credentials (AWS / Azure / GCP)</a> · <a href="Sites.html">Write › Sites</a> · <a href="Guide.html">Cloud setup guide (in the app)</a> · <a href="WriteHA.html">Write</a> · <a href="Saved.html" aria-current=page>Saved configs</a> · <a href="SaveModal.html">Save config, and keeping it when you destroy</a></div>
+<template id="mock-template">
+<div style="width: 1440px; min-height: 1180px; box-sizing: border-box; background: #0c0f15; color: #e7eaf0; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; gap: 18px; padding: 12px 20px; background: repeating-linear-gradient(135deg, #b91c1c 0 18px, #a51919 18px 36px); color: #fff">
+    <div style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-size: 18px; letter-spacing: .06em">WRITE</b><span style="font-size: 12px">Changes go live</span></div>
+    <div style="width: 1px; align-self: stretch; background: rgba(255,255,255,.3)"></div>
+    <div style="display: flex; flex-direction: column; gap: 2px"><b style="font-size: 16px">Lab</b><span style="display: flex; gap: 8px; align-items: center; font-size: 12px"><span style="padding: 1px 6px; border-radius: 4px; background: #c4b5fd; color: #2e1065; font-weight: 700">LAB</span><span style="font-family: 'IBM Plex Mono', monospace">Account 9767 · key Lab write …wxyz</span></span></div>
+  </header>
+  <div style="display: flex; flex: 1">
+    <nav aria-label="Main" style="width: 60px; flex: none; border-right: 1px solid #232b3a; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 18px; color: #939db1; font-size: 11px"><span style="color: #fff; font-weight: 700">Run</span><span>Tmpl</span><span>States</span><span>Keys</span><span>Guide</span></nav>
+
+    <section aria-label="Saved configs" style="width: 360px; flex: none; border-right: 1px solid #232b3a; padding: 16px 14px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 10px; background: #131821; border: 1px solid #232b3a; font-size: 12.5px; font-weight: 600"><a href="WriteHA.html" style="padding: 7px 4px; text-align: center; color: #939db1; text-decoration: none">Single resource</a><span style="padding: 7px 4px; text-align: center; color: #939db1">Template</span><span style="padding: 7px 4px; text-align: center; border-radius: 8px; background: #0c0f15; box-shadow: inset 0 -2px 0 #7dd3fc">Saved <span style="padding: 0 5px; border-radius: 8px; background: #0c4a6e; color: #e0f2fe; font-size: 11px">4</span></span></div>
+      <div style="padding: 8px 11px; border-radius: 8px; border: 1px solid #2f3a4d; background: #0c0f15; color: #939db1; font-size: 13px">Search saved configs…</div>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px"><span style="padding: 3px 10px; border-radius: 999px; background: #0c4a6e; color: #e0f2fe">All 4</span><span style="padding: 3px 10px; border-radius: 999px; border: 1px solid #2f3a4d; color: #b8c0cf">Cloud vSocket sites 3</span><span style="padding: 3px 10px; border-radius: 999px; border: 1px solid #2f3a4d; color: #b8c0cf">Template runs 1</span></div>
+      <sc-for list="{{cards}}" as="c" hint-placeholder-count="4">
+        <button type="button" onClick="{{c.pick}}" style="{{c.style}}">
+          <span style="display: flex; justify-content: space-between; gap: 8px; align-items: baseline"><b style="font-size: 14px">{{c.name}}</b><span style="{{c.statusStyle}}">{{c.status}}</span></span>
+          <span style="font-size: 12.5px; color: #b8c0cf">{{c.kind}}</span>
+          <span style="font-size: 12px; color: #939db1">{{c.meta}}</span>
+          <sc-if value="{{c.auto}}" hint-placeholder-val="{{false}}"><span style="font-size: 11.5px; color: #7dd3fc">Kept automatically when it was destroyed</span></sc-if>
+        </button>
+      </sc-for>
+      <p style="margin: 4px 2px 0; font-size: 12px; color: #939db1">Saved configs keep the values you typed, never secrets: credentials and keys are referenced by name. Stored in the console’s data folder on this computer.</p>
+    </section>
+
+    <section aria-label="Saved config" style="flex: 1; min-width: 0; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; border-right: 1px solid #232b3a">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px">
+        <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">SAVED CONFIG</div><h1 style="margin: 0; font-size: 22px; line-height: 1.25">{{s.name}}</h1><span style="font-size: 13px; color: #b8c0cf">{{s.kind}}</span></div>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px; flex: none; justify-content: flex-end; max-width: 330px"><span style="padding: 6px 11px; border-radius: 8px; border: 1px solid #2f3a4d; font-size: 13px">Rename</span><span style="padding: 6px 11px; border-radius: 8px; border: 1px solid #2f3a4d; font-size: 13px">Duplicate</span><span style="padding: 6px 11px; border-radius: 8px; border: 1px solid #2f3a4d; font-size: 13px">Export file</span><span style="padding: 6px 11px; border-radius: 8px; border: 1px solid #2f3a4d; font-size: 13px">Delete</span></div>
+      </div>
+      <div style="{{s.bannerStyle}}"><b>{{s.bannerTitle}}</b> <span style="color: #b8c0cf">{{s.bannerText}}</span></div>
+      <sc-for list="{{s.groups}}" as="g" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h2 style="margin: 0; font-size: 14px; border-bottom: 1px solid #232b3a; padding-bottom: 5px">{{g.name}}</h2>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 14px">
+            <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="6"><div style="display: flex; flex-direction: column; min-width: 0"><span style="font-size: 11.5px; color: #939db1">{{r.k}}</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; overflow-wrap: anywhere">{{r.v}}</span></div></sc-for>
+          </div>
+        </div>
+      </sc-for>
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <h2 style="margin: 0; font-size: 14px; border-bottom: 1px solid #232b3a; padding-bottom: 5px">History</h2>
+        <sc-for list="{{s.history}}" as="h" hint-placeholder-count="3"><div style="display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; font-size: 13px"><span style="color: #939db1">{{h.when}}</span><span>{{h.what}}</span></div></sc-for>
+      </div>
+    </section>
+
+    <section aria-label="Deploy" style="width: 320px; flex: none; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-size: 16px">{{s.actTitle}}</h2>
+      <div style="display: flex; flex-direction: column; gap: 7px; font-size: 13px">
+        <sc-for list="{{s.checks}}" as="c" hint-placeholder-count="3"><div style="display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px"><span style="{{c.markStyle}}">{{c.mark}}</span><span>{{c.text}}</span></div></sc-for>
+      </div>
+      <button type="button" style="{{s.primaryStyle}}">{{s.primary}}</button>
+      <span style="font-size: 12.5px; color: #939db1">{{s.primaryNote}}</span>
+      <div style="display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 10px; border: 1px solid #232b3a; background: #131821; font-size: 12.5px">
+        <b style="font-size: 13px">Use it in another account</b>
+        <span style="color: #b8c0cf">Pick another account in the top bar first. Values that belong to Lab (site IDs, interface IDs, credentials) are cleared and marked for you to fill in again; nothing is applied until you plan and approve.</span>
+      </div>
+    </section>
+  </div>
+</div>
+</template>
+<div id="mock-root"></div>
+<script>// Small stand-in for the design canvas runtime, so a mock opens as a plain page.
+(function () {
+  window.DCLogic = class { constructor(p) { this.props = p || {}; this.state = {}; }
+    setState(s) { this.state = Object.assign({}, this.state, s); render(); } renderVals() { return {}; } };
+  const one = /^\{\{\s*([\w.]+)\s*\}\}$/, many = /\{\{\s*([\w.]+)\s*\}\}/g;
+  const get = (scope, path) => { if (path === 'true') return true; if (path === 'false') return false;
+    return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), scope); };
+  const text = (s, scope) => s.replace(many, (_, p) => { const v = get(scope, p); return v == null ? '' : String(v); });
+  function walk(node, scope, out) {
+    if (node.nodeType === 3) { out.appendChild(document.createTextNode(text(node.data, scope))); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (tag === 'sc-for') {
+      const m = one.exec(node.getAttribute('list') || ''); const list = m ? get(scope, m[1]) : [];
+      const as = node.getAttribute('as') || 'item';
+      (Array.isArray(list) ? list : []).forEach((it, i) => { const s = Object.assign({}, scope, { [as]: it, index: i });
+        node.childNodes.forEach((c) => walk(c, s, out)); });
+      return;
+    }
+    if (tag === 'sc-if') {
+      const m = one.exec(node.getAttribute('value') || ''); if (m && get(scope, m[1])) node.childNodes.forEach((c) => walk(c, scope, out));
+      return;
+    }
+    const el = node.namespaceURI === 'http://www.w3.org/2000/svg' ? document.createElementNS(node.namespaceURI, tag) : document.createElement(tag);
+    for (const a of node.attributes) {
+      if (a.name.startsWith('hint-')) continue;
+      const m = one.exec(a.value);
+      if (/^on/.test(a.name)) { if (m) { const f = get(scope, m[1]); if (typeof f === 'function') el.addEventListener(a.name.slice(2), f); } continue; }
+      if (m) { const v = get(scope, m[1]); if (v === false || v == null) continue; el.setAttribute(a.name, v === true ? '' : String(v)); }
+      else el.setAttribute(a.name, text(a.value, scope));
+    }
+    const kids = tag === 'template' ? node.content : node;
+    kids.childNodes.forEach((c) => walk(c, scope, el));
+    out.appendChild(el);
+  }
+  let comp, root, tpl;
+  function render() { const f = document.createDocumentFragment(); const scope = comp.renderVals();
+    tpl.content.childNodes.forEach((c) => walk(c, scope, f)); root.replaceChildren(f); }
+  window.addEventListener('DOMContentLoaded', () => {
+    tpl = document.getElementById('mock-template'); root = document.getElementById('mock-root');
+    comp = new window.Component({}); render(); });
+})();
+</script>
+<script>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'ohio' }; }
+  renderVals() {
+    const sel = this.state.sel, ok = (text) => ({ text, mark: '✓', markStyle: 'color: #7dd3fc; font-weight: 700' }), warn = (text) => ({ text, mark: '!', markStyle: 'color: #fbbf24; font-weight: 700' });
+    const kv = (k, v) => ({ k, v });
+    const ST = { destroyed: 'color: #fbbf24; border: 1px solid rgba(251,191,36,.5)', never: 'color: #b8c0cf; border: 1px solid #2f3a4d', live: 'color: #7dd3fc; border: 1px solid #0c4a6e; background: #0b1724' };
+    const red = 'padding: 11px 16px; border-radius: 8px; border: 1px solid #f05252; background: #f05252; color: #fff; font: inherit; font-weight: 700', blue = 'padding: 11px 16px; border-radius: 8px; border: 1px solid #7dd3fc; background: #0c4a6e; color: #e0f2fe; font: inherit; font-weight: 700';
+    const D = {
+      ohio: { name: 'AWS Lab Ohio', kind: 'AWS vSocket + new VPC · account Lab', status: 'Destroyed', st: 'destroyed', meta: 'Last deployed Dec 15 · destroyed Dec 16', auto: true,
+        bannerTitle: 'Not deployed right now.', bannerText: 'Destroyed on Dec 16. Deploy again opens the form with these values filled in; change anything before you plan.', bt: 'warn',
+        groups: [{ name: 'Cloud', rows: [kv('Deployment name', 'aws_lab_ohio'), kv('Credentials', 'Lab AWS deployer'), kv('Region', 'us-east-2')] },
+          { name: 'Cato site', rows: [kv('Site name', 'AWS Lab Ohio'), kv('Site type', 'CLOUD_DC'), kv('License', '—')] },
+          { name: 'Network and VM', rows: [kv('VPC range', '10.10.0.0/16'), kv('Subnets', '10.10.1.0/24 · 10.10.2.0/24 · 10.10.3.0/24'), kv('vSocket IPs', '10.10.1.5 · 10.10.2.5 · 10.10.3.5'), kv('Inbound ranges', '203.0.113.10/32'), kv('Instance type', 'c5.xlarge'), kv('Key pair', 'CatoKeyPair'), kv('Routed networks', 'Peered VPC 10.50.0.0/16')] }],
+        history: [{ when: 'Dec 15 14:02', what: 'Saved as “AWS Lab Ohio”' }, { when: 'Dec 15 14:20', what: 'Deployed (19 resources) with Lab write …wxyz' }, { when: 'Dec 16 09:41', what: 'Destroyed. Config kept.' }],
+        actTitle: 'Deploy it again', checks: [ok('Deployment name aws_lab_ohio is free.'), ok('Credentials “Lab AWS deployer” are saved and tested.'), ok('Saved for this account (Lab).')], primary: 'Deploy again…', ps: 'red', primaryNote: 'Opens the AWS form with these values. Nothing changes until you plan and approve.' },
+      ha: { name: 'AWS Lab HA', kind: 'AWS HA vSockets + new VPC · account Lab', status: 'Never deployed', st: 'never', meta: 'Saved Dec 17', auto: false,
+        bannerTitle: 'Saved, never deployed.', bannerText: 'Saved from the form on Dec 17 without planning.', bt: 'plain',
+        groups: [{ name: 'Cloud', rows: [kv('Deployment name', 'aws_lab_ha'), kv('Credentials', 'Lab AWS deployer'), kv('Region', 'us-east-2')] },
+          { name: 'Cato site', rows: [kv('Site name', 'AWS Lab HA'), kv('Site type', 'CLOUD_DC'), kv('License', '—')] },
+          { name: 'Primary and secondary', rows: [kv('VPC range', '10.20.0.0/16'), kv('Primary subnets', '10.20.1-3.0/24'), kv('Secondary subnets', '10.20.11-13.0/24'), kv('Primary LAN IP', '10.20.3.5'), kv('Secondary LAN IP', '10.20.13.5'), kv('Instance type', 'c5.xlarge')] }],
+        history: [{ when: 'Dec 17 11:05', what: 'Saved as “AWS Lab HA”' }],
+        actTitle: 'Deploy it', checks: [ok('Deployment name aws_lab_ha is free.'), ok('Credentials “Lab AWS deployer” are saved and tested.'), warn('Needs 4 Elastic IPs: 1 free in us-east-2.')], primary: 'Open in the form…', ps: 'red', primaryNote: 'Opens the AWS HA form with these values.' },
+      chi: { name: 'Chicago branch X1500', kind: 'Template run · Socket Site Creation (site, LAN interface, network range) · account Lab', status: 'Deployed', st: 'live', meta: 'Deployed Dec 12 · on States', auto: false,
+        bannerTitle: 'Deployed now.', bannerText: 'It’s on States as deployment chicago_x1500. Deploying again would make a second copy: use Duplicate and change the names first.', bt: 'live',
+        groups: [{ name: 'Site', rows: [kv('Name', 'TF Console Test'), kv('Connection type', 'SOCKET_X1500'), kv('Native range', '10.63.36.0/28'), kv('Local IP', '10.63.36.1'), kv('Location', 'US · US-IL · America/Chicago')] },
+          { name: 'LAN interface and range', rows: [kv('LAN interface', 'LAN2 · 10.63.38.0/24'), kv('Range', 'DATA · Routed · 10.63.37.0/24'), kv('Gateway', '10.63.36.2'), kv('On', 'native LAN of site')] }],
+        history: [{ when: 'Dec 12 15:48', what: 'Saved from a CSV row' }, { when: 'Dec 12 15:55', what: 'Deployed (4 resources)' }],
+        actTitle: 'It’s deployed', checks: [ok('On States as chicago_x1500 (4 resources).')], primary: 'Show it on States', ps: 'blue', primaryNote: 'Change it from States (Edit), or Duplicate this config for another site.' },
+      az: { name: 'Azure Lab East', kind: 'Azure vSocket + new VNet · account Lab', status: 'Destroyed', st: 'destroyed', meta: 'Last deployed Dec 10 · destroyed Dec 11', auto: true,
+        bannerTitle: 'Not deployed right now.', bannerText: 'Destroyed on Dec 11. Its credentials have been removed since, so pick new ones when you deploy.', bt: 'warn',
+        groups: [{ name: 'Cloud', rows: [kv('Deployment name', 'az_lab_east'), kv('Credentials', '(removed) Lab Azure app'), kv('Region', 'eastus')] },
+          { name: 'Network and VM', rows: [kv('VNet range', '10.3.0.0/16'), kv('Subnets', '10.3.1.0/24 · 10.3.2.0/24 · 10.3.3.0/24'), kv('LAN IP', '10.3.3.5'), kv('VM size', 'Standard_D8ls_v5'), kv('Bandwidth', '100 / 100 Mbps')] }],
+        history: [{ when: 'Dec 10 10:12', what: 'Deployed (24 resources)' }, { when: 'Dec 11 16:30', what: 'Destroyed. Config kept.' }],
+        actTitle: 'Deploy it again', checks: [ok('Deployment name az_lab_east is free.'), warn('Its credentials were removed: pick Azure credentials in the form.')], primary: 'Deploy again…', ps: 'red', primaryNote: 'Opens the Azure form with these values; the credentials box is left for you.' }
+    };
+    const BAN = { warn: 'padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.07); font-size: 13px', plain: 'padding: 10px 12px; border-radius: 8px; border: 1px solid #232b3a; background: #131821; font-size: 13px', live: 'padding: 10px 12px; border-radius: 8px; border: 1px solid #0c4a6e; background: #0b1724; font-size: 13px' };
+    const cards = Object.keys(D).map((k) => ({ ...D[k], pick: () => this.setState({ sel: k }),
+      statusStyle: 'padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; ' + ST[D[k].st],
+      style: 'display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; font: inherit; color: #e7eaf0; cursor: pointer; border: 1px solid ' + (sel === k ? '#7dd3fc' : '#232b3a') + '; background: ' + (sel === k ? '#0b1724' : '#131821') }));
+    const d = D[sel];
+    return { cards, s: { ...d, bannerStyle: BAN[d.bt], primaryStyle: d.ps === 'red' ? red : blue } };
+  }
+}
+
+window.Component = Component;</script>
+</body>
+</html>

@@ -22,6 +22,7 @@ function start(port, opts = {}) {
           if (form.Action === 'DescribeImages') return xml(res, 200, host.includes('eu-south-2') ? '<DescribeImagesResponse><imagesSet/></DescribeImagesResponse>' : '<DescribeImagesResponse><imagesSet><item><imageId>ami-0cato</imageId><name>VSOCKET_AWS_22</name></item></imagesSet></DescribeImagesResponse>');
           if (form.Action === 'DescribeKeyPairs') return xml(res, 200, '<DescribeKeyPairsResponse><keySet><item><keyName>CatoKeyPair</keyName></item></keySet></DescribeKeyPairsResponse>');
           if (form.Action === 'DescribeAddresses') return xml(res, 200, '<DescribeAddressesResponse><addressesSet>' + '<item><allocationId>eipalloc-1</allocationId></item>'.repeat(4) + '</addressesSet></DescribeAddressesResponse>');
+          if (form.Action === 'DescribeAvailabilityZones') return xml(res, 200, '<DescribeAvailabilityZonesResponse><availabilityZoneInfo>' + ['a', 'b', 'c'].map(z => `<item><zoneName>${host.split('.')[1]}${z}</zoneName></item>`).join('') + '</availabilityZoneInfo></DescribeAvailabilityZonesResponse>');
           if (form.Action === 'RebootInstances') return xml(res, 200, '<RebootInstancesResponse><return>true</return></RebootInstancesResponse>');
         }
         return xml(res, 400, '<Response><Errors><Error><Code>Unknown</Code><Message>unknown action</Message></Error></Errors></Response>');

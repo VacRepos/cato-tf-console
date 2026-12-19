@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Write: cloud vSocket sites · Cato TF Console mock</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0c0f15}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+input,select{box-sizing:border-box;width:100%;padding:8px 10px;border-radius:8px;border:1px solid #2f3a4d;background:#0c0f15;color:#e7eaf0;font:13px 'IBM Plex Mono',monospace}
+label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:600;min-width:0}
+</style>
+
+<style>.mock-bar{font:13px 'IBM Plex Sans',system-ui,sans-serif;background:#000;color:#939db1;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mock-bar b{color:#e7eaf0;margin-right:8px}.mock-bar a{color:#7dd3fc}.mock-bar a[aria-current]{color:#fff;font-weight:700;text-decoration:none}#mock-root{overflow-x:auto}</style>
+</head>
+<body>
+<div class="mock-bar"><b>MOCK, not the app</b><a href="index.html">All screens</a> · <a href="Main.html">Accounts &amp; keys</a> · <a href="AddCredential.html">Add cloud credentials (AWS / Azure / GCP)</a> · <a href="Sites.html" aria-current=page>Write › Sites</a> · <a href="Guide.html">Cloud setup guide (in the app)</a> · <a href="WriteHA.html">Write</a> · <a href="Saved.html">Saved configs</a> · <a href="SaveModal.html">Save config, and keeping it when you destroy</a></div>
+<template id="mock-template">
+<div style="width: 1440px; min-height: 1180px; box-sizing: border-box; background: #0c0f15; color: #e7eaf0; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; gap: 18px; padding: 12px 20px; background: repeating-linear-gradient(135deg, #b91c1c 0 18px, #a51919 18px 36px); color: #fff">
+    <div style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-size: 18px; letter-spacing: .06em">WRITE</b><span style="font-size: 12px">Changes go live</span></div>
+    <div style="width: 1px; align-self: stretch; background: rgba(255,255,255,.3)"></div>
+    <div style="display: flex; flex-direction: column; gap: 2px"><b style="font-size: 16px">Lab</b><span style="display: flex; gap: 8px; align-items: center; font-size: 12px"><span style="padding: 1px 6px; border-radius: 4px; background: #c4b5fd; color: #2e1065; font-weight: 700">LAB</span><span style="font-family: 'IBM Plex Mono', monospace">Account 9767 · key Lab write …wxyz</span></span></div>
+  </header>
+  <div style="display: flex; flex: 1; min-height: 0">
+    <nav aria-label="Main" style="width: 60px; flex: none; border-right: 1px solid #232b3a; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 18px; color: #939db1; font-size: 11px">
+      <span style="color: #fff; font-weight: 700">Run</span><span>Tmpl</span><span>States</span><span>Keys</span>
+    </nav>
+
+    <section aria-label="Resources" style="width: 300px; flex: none; border-right: 1px solid #232b3a; padding: 16px 14px; display: flex; flex-direction: column; gap: 12px">
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 3px; border-radius: 10px; background: #131821; border: 1px solid #232b3a; font-size: 13px; font-weight: 600"><span style="padding: 7px; text-align: center; border-radius: 8px; background: #0c0f15; box-shadow: inset 0 -2px 0 #f05252">Single resource</span><span style="padding: 7px; text-align: center; color: #939db1">Template</span></div>
+      <input value="" placeholder="Search resources…" aria-label="Search resources">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="14">
+          <div style="{{g.boxStyle}}">
+            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 8px; font-size: 12px; font-weight: 700; letter-spacing: .08em; color: {{g.headColor}}"><span>{{g.name}}</span><span style="color: #939db1; font-weight: 600">{{g.count}} {{g.arrow}}</span></div>
+            <sc-if value="{{g.open}}" hint-placeholder-val="{{false}}">
+              <p style="margin: 0 8px 6px; font-size: 12px; color: #b8c0cf">Each one deploys a vSocket VM in your cloud and its Cato site. “+ new” also builds the network around it; “in your” uses a network you already have.</p>
+              <sc-for list="{{g.items}}" as="it" hint-placeholder-count="6">
+                <button type="button" onClick="{{it.pick}}" style="{{it.style}}">
+                  <span style="display: flex; justify-content: space-between; gap: 8px; align-items: baseline"><b style="font-size: 13.5px">{{it.title}}</b><span style="{{it.tagStyle}}">{{it.cloud}}</span></span>
+                  <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #939db1">{{it.mod}}</span>
+                </button>
+              </sc-for>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+
+    <section aria-label="Values" style="flex: 1; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; border-right: 1px solid #232b3a">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #939db1">CLOUD VSOCKET SITE · CATO MODULE</div>
+        <h1 style="margin: 0; font-size: 22px; line-height: 1.25">{{v.title}}</h1>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #939db1">{{v.module}}</span>
+      </div>
+      <p style="margin: 0; font-size: 13.5px; color: #b8c0cf">{{v.blurb}}</p>
+      <sc-for list="{{v.groups}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <h2 style="margin: 0; font-size: 14px; border-bottom: 1px solid #232b3a; padding-bottom: 6px">{{g.name}}</h2>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px">
+            <sc-for list="{{g.fields}}" as="f" hint-placeholder-count="4">
+              <label><span>{{f.label}} <span style="{{f.reqStyle}}">{{f.req}}</span></span><input value="{{f.val}}" aria-label="{{f.label}}"><sc-if value="{{f.hint}}" hint-placeholder-val="{{false}}"><span style="font-weight: 400; font-size: 11.5px; color: #939db1">{{f.hint}}</span></sc-if></label>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+    </section>
+
+    <section aria-label="Plan" style="width: 360px; flex: none; padding: 20px 20px; display: flex; flex-direction: column; gap: 14px">
+      <h2 style="margin: 0; font-size: 16px">Before you plan</h2>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <sc-for list="{{v.checks}}" as="c" hint-placeholder-count="4">
+          <div style="display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; font-size: 13px"><span style="{{c.markStyle}}">{{c.mark}}</span><span>{{c.text}}</span></div>
+        </sc-for>
+      </div>
+      <button type="button" style="padding: 11px 16px; border-radius: 8px; border: 1px solid #f05252; background: #f05252; color: #fff; font: inherit; font-weight: 700">Run plan</button>
+      <div style="display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 10px; border: 1px solid #232b3a; background: #131821">
+        <b style="font-size: 13px">What this creates</b>
+        <span style="font-size: 12.5px; color: #b8c0cf"><b style="color: #e7eaf0">In Cato:</b> {{v.inCato}}</span>
+        <span style="font-size: 12.5px; color: #b8c0cf"><b style="color: #e7eaf0">In {{v.cloud}}:</b> {{v.inCloud}}</span>
+        <span style="font-size: 12px; color: #939db1">On States it is one deployment. Destroy removes the VM and the Cato site together.</span>
+      </div>
+      <a href="Guide.html" style="font-size: 13px; font-weight: 600">What {{v.cloud}} needs before the first run</a>
+    </section>
+  </div>
+</div>
+</template>
+<div id="mock-root"></div>
+<script>// Small stand-in for the design canvas runtime, so a mock opens as a plain page.
+(function () {
+  window.DCLogic = class { constructor(p) { this.props = p || {}; this.state = {}; }
+    setState(s) { this.state = Object.assign({}, this.state, s); render(); } renderVals() { return {}; } };
+  const one = /^\{\{\s*([\w.]+)\s*\}\}$/, many = /\{\{\s*([\w.]+)\s*\}\}/g;
+  const get = (scope, path) => { if (path === 'true') return true; if (path === 'false') return false;
+    return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), scope); };
+  const text = (s, scope) => s.replace(many, (_, p) => { const v = get(scope, p); return v == null ? '' : String(v); });
+  function walk(node, scope, out) {
+    if (node.nodeType === 3) { out.appendChild(document.createTextNode(text(node.data, scope))); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (tag === 'sc-for') {
+      const m = one.exec(node.getAttribute('list') || ''); const list = m ? get(scope, m[1]) : [];
+      const as = node.getAttribute('as') || 'item';
+      (Array.isArray(list) ? list : []).forEach((it, i) => { const s = Object.assign({}, scope, { [as]: it, index: i });
+        node.childNodes.forEach((c) => walk(c, s, out)); });
+      return;
+    }
+    if (tag === 'sc-if') {
+      const m = one.exec(node.getAttribute('value') || ''); if (m && get(scope, m[1])) node.childNodes.forEach((c) => walk(c, scope, out));
+      return;
+    }
+    const el = node.namespaceURI === 'http://www.w3.org/2000/svg' ? document.createElementNS(node.namespaceURI, tag) : document.createElement(tag);
+    for (const a of node.attributes) {
+      if (a.name.startsWith('hint-')) continue;
+      const m = one.exec(a.value);
+      if (/^on/.test(a.name)) { if (m) { const f = get(scope, m[1]); if (typeof f === 'function') el.addEventListener(a.name.slice(2), f); } continue; }
+      if (m) { const v = get(scope, m[1]); if (v === false || v == null) continue; el.setAttribute(a.name, v === true ? '' : String(v)); }
+      else el.setAttribute(a.name, text(a.value, scope));
+    }
+    const kids = tag === 'template' ? node.content : node;
+    kids.childNodes.forEach((c) => walk(c, scope, el));
+    out.appendChild(el);
+  }
+  let comp, root, tpl;
+  function render() { const f = document.createDocumentFragment(); const scope = comp.renderVals();
+    tpl.content.childNodes.forEach((c) => walk(c, scope, f)); root.replaceChildren(f); }
+  window.addEventListener('DOMContentLoaded', () => {
+    tpl = document.getElementById('mock-template'); root = document.getElementById('mock-root');
+    comp = new window.Component({}); render(); });
+})();
+</script>
+<script>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'aws-new' }; }
+  renderVals() {
+    const F = (label, val, req, hint) => ({ label, val: val || '', req: req ? 'Required' : 'Optional', reqStyle: req ? 'color: #fbbf24; font-weight: 600; font-size: 11px' : 'color: #939db1; font-weight: 400; font-size: 11px', hint: hint || '' });
+    const ok = (text) => ({ text, mark: '✓', markStyle: 'color: #7dd3fc; font-weight: 700' });
+    const warn = (text) => ({ text, mark: '!', markStyle: 'color: #fbbf24; font-weight: 700' });
+    const site = (type) => ({ name: 'Cato site', fields: [F('Site name', 'AWS-Lab-Ohio', 1), F('Site type', type, 1), F('Description', ''), F('License ID', '', 0, 'Leave empty on trial accounts')] });
+    const awsCred = { name: 'Cloud', fields: [F('AWS credentials', 'Lab AWS deployer (…7Q2K)', 1, 'From Accounts & keys › Cloud credentials'), F('Region', 'us-east-2', 1, 'Site location is taken from the region')] };
+    const awsVm = { name: 'vSocket VM', fields: [F('Instance type', 'c5.xlarge', 1, 'Cato’s list: t3.large … c5n.xlarge'), F('Key pair', 'CatoKeyPair', 1, 'Picked from the key pairs in the region')] };
+    const awsChecks = [ok('Credentials tested: AWS account 1234 5678 9012.'), ok('Subscribed to the Cato vSocket image in AWS Marketplace.'), ok('Key pair CatoKeyPair exists in us-east-2.'), warn('Elastic IPs: 4 of 5 used. This needs 2.')];
+    const azCred = { name: 'Cloud', fields: [F('Azure credentials', 'Lab Azure app (…a9Fz)', 1, 'From Accounts & keys › Cloud credentials'), F('Region', 'eastus', 1, 'Site location is taken from the region')] };
+    const azVm = { name: 'vSocket VM', fields: [F('VM size', 'Standard_D8ls_v5', 1), F('Upstream / downstream Mbps', '100 / 100', 1)] };
+    const azChecks = [ok('Credentials tested: subscription …4f21.'), warn('Cato image terms not accepted in this subscription yet.'), ok('Contributor on the subscription.'), ok('Runs one change at a time, as Cato recommends.')];
+    const gcCred = { name: 'Cloud', fields: [F('GCP credentials', 'None yet: add one first', 1, 'From Accounts & keys › Cloud credentials'), F('Region / zone', 'us-central1 / us-central1-a', 1)] };
+    const gcVm = { name: 'vSocket VM', fields: [F('Machine type', 'n2-standard-4', 1), F('Management source ranges', '203.0.113.0/24', 1, 'Who may reach the management port')] };
+    const gcChecks = [warn('No Google Cloud credentials for this account.'), warn('Can’t check the project until there are credentials.')];
+    const V = {
+      'aws-new': { title: 'AWS vSocket, new VPC', cloud: 'AWS', tag: 'AWS', sub: 'Builds the VPC and everything in it', module: 'catonetworks/vsocket-aws-vpc', blurb: 'Creates a VPC with management, WAN and LAN subnets, then the vSocket VM, and registers it as a socket site in Cato.',
+        groups: [awsCred, site('CLOUD_DC'), { name: 'Network', fields: [F('VPC range', '10.10.0.0/16', 1), F('Management subnet', '10.10.1.0/24', 1), F('WAN subnet', '10.10.2.0/24', 1), F('LAN subnet', '10.10.3.0/24', 1), F('vSocket LAN IP', '10.10.3.5', 1, 'Not one of the first 4 addresses: AWS keeps them'), F('Allowed inbound ranges', '203.0.113.0/24', 1)] }, awsVm],
+        checks: awsChecks, inCato: 'socket site, routed ranges, license (if set).', inCloud: 'VPC, 3 subnets, internet gateway, route tables, 2 security groups, 3 network interfaces, 2 Elastic IPs, the EC2 instance.' },
+      'aws-old': { title: 'AWS vSocket, existing VPC', cloud: 'AWS', tag: 'AWS', sub: 'Uses your VPC and network interfaces', module: 'catonetworks/vsocket-aws', blurb: 'Deploys the vSocket VM onto network interfaces you already made in your VPC, and registers it as a socket site in Cato.',
+        groups: [awsCred, site('CLOUD_DC'), { name: 'Network', fields: [F('VPC', 'vpc-0a1b2c3d (picked from the region)', 1), F('Management interface', 'eni-…mgmt', 1), F('WAN interface', 'eni-…wan', 1), F('LAN interface', 'eni-…lan', 1), F('LAN subnet', '10.20.3.0/24', 1), F('vSocket LAN IP', '10.20.3.5', 1, 'Not one of the first 4 addresses: AWS keeps them')] }, awsVm],
+        checks: awsChecks, inCato: 'socket site, routed ranges, license (if set).', inCloud: 'the EC2 instance on your 3 network interfaces. Nothing else in the VPC changes.' },
+      'az-new': { title: 'Azure vSocket, new VNet', cloud: 'Azure', tag: 'Azure', sub: 'Builds the VNet and everything in it', module: 'catonetworks/vsocket-azure-vnet', blurb: 'Creates a resource group (or uses yours), a VNet with three subnets, then the vSocket VM, and registers it as a socket site in Cato.',
+        groups: [azCred, site('CLOUD_DC'), { name: 'Network', fields: [F('Resource group', 'new: cato-lab-rg', 1, 'Or pick an existing one'), F('VNet range', '10.3.0.0/16', 1), F('Management subnet', '10.3.1.0/24', 1), F('WAN subnet', '10.3.2.0/24', 1), F('LAN subnet', '10.3.3.0/24', 1), F('vSocket LAN IP', '10.3.3.5', 1)] }, azVm],
+        checks: azChecks, inCato: 'socket site, WAN interface, routed ranges, license (if set).', inCloud: 'resource group, VNet, 3 subnets, 2 public IPs, 3 network interfaces, security groups, route tables, the VM.' },
+      'az-old': { title: 'Azure vSocket, existing VNet', cloud: 'Azure', tag: 'Azure', sub: 'Uses your resource group and NICs', module: 'catonetworks/vsocket-azure', blurb: 'Deploys the vSocket VM onto network interfaces you already made, and registers it as a socket site in Cato.',
+        groups: [azCred, site('CLOUD_DC'), { name: 'Network', fields: [F('Resource group', 'cato-prod-rg', 1), F('Management NIC', 'vsocket-mgmt-nic', 1), F('WAN NIC', 'vsocket-wan-nic', 1), F('LAN NIC', 'vsocket-lan-nic', 1), F('Native range', '10.3.3.0/24', 1), F('vSocket LAN IP', '10.3.3.5', 1)] }, azVm],
+        checks: azChecks, inCato: 'socket site, WAN interface, routed ranges, license (if set).', inCloud: 'the VM and its disk on your 3 NICs.' },
+      'gcp-new': { title: 'GCP vSocket, new VPCs', cloud: 'Google Cloud', tag: 'GCP', sub: 'Builds 3 VPC networks and the VM', module: 'catonetworks/vsocket-gcp-vpc', blurb: 'Creates management, WAN and LAN VPC networks with subnets and addresses, then the vSocket VM, and registers it as a socket site in Cato.',
+        groups: [gcCred, site('CLOUD_DC'), { name: 'Network', fields: [F('Management subnet', '10.0.1.0/24', 1), F('WAN subnet', '10.0.2.0/24', 1), F('LAN subnet', '10.0.3.0/24', 1), F('LAN IP', '10.0.3.5', 1)] }, gcVm],
+        checks: gcChecks, inCato: 'socket site, license (if set).', inCloud: '3 VPC networks, 3 subnets, addresses, firewall rules, boot disk, the VM.' },
+      'gcp-old': { title: 'GCP vSocket, existing VPCs', cloud: 'Google Cloud', tag: 'GCP', sub: 'Uses your networks and subnets', module: 'catonetworks/vsocket-gcp', blurb: 'Deploys the vSocket VM onto networks and subnets you already made, and registers it as a socket site in Cato.',
+        groups: [gcCred, site('CLOUD_DC'), { name: 'Network', fields: [F('Management network / subnet', 'mgmt-vpc / mgmt-subnet', 1), F('WAN network / subnet', 'wan-vpc / wan-subnet', 1), F('LAN network / subnet', 'lan-vpc / lan-subnet', 1), F('LAN IP', '10.0.3.5', 1)] }, gcVm],
+        checks: gcChecks, inCato: 'socket site, license (if set).', inCloud: 'boot disk, the VM, firewall rules (optional).' }
+    };
+    const sel = this.state.sel, tagC = { AWS: '#2a2116;color:#fdba74', Azure: '#172036;color:#93c5fd', GCP: '#16231c;color:#a7f3d0' };
+    const LBL = { 'aws-new': 'vSocket + new VPC', 'aws-old': 'vSocket in your VPC', 'az-new': 'vSocket + new VNet', 'az-old': 'vSocket in your VNet', 'gcp-new': 'vSocket + new VPCs', 'gcp-old': 'vSocket in your VPCs' };
+    const items = Object.keys(V).map((k) => ({ title: LBL[k], cloud: V[k].tag, mod: V[k].module.replace('catonetworks/', ''), pick: () => this.setState({ sel: k }),
+      tagStyle: 'padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; background: ' + tagC[V[k].tag],
+      style: 'display: flex; flex-direction: column; gap: 1px; text-align: left; padding: 8px 10px; border-radius: 8px; font: inherit; color: #e7eaf0; cursor: pointer; border: 1px solid ' + (sel === k ? '#7dd3fc' : 'transparent') + '; background: ' + (sel === k ? '#0c4a6e' : 'transparent') }));
+    const G = [['Account', 3], ['App control', 6], ['Bulk moves', 5], ['Cloud vSocket sites', 6, true], ['Global', 1], ['Internet firewall', 3], ['Lf', 1], ['Objects', 2], ['Private access', 4], ['Routing', 1], ['Sites', 10], ['TLS inspection', 2], ['WAN firewall', 3], ['WAN network', 2]];
+    const groups = G.map(([name, count, cloud]) => ({ name: name.toUpperCase(), count, open: !!cloud, items: cloud ? items : [], arrow: cloud ? '▾' : '▸', headColor: cloud ? '#bae6fd' : '#939db1',
+      boxStyle: cloud ? 'display: flex; flex-direction: column; gap: 4px; padding: 4px 4px 8px; margin: 4px 0; border-radius: 10px; border: 2px solid #7dd3fc; background: #0b1724' : 'display: flex; flex-direction: column' }));
+    return { items, groups, v: V[sel] };
+  }
+}
+
+window.Component = Component;</script>
+</body>
+</html>
